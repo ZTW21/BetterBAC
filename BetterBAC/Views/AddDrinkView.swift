@@ -4,6 +4,7 @@ struct AddDrinkView: View {
     @Environment(\.dismiss) private var dismiss
     @ObservedObject var viewModel: SessionViewModel
     private let existingDrink: Drink?
+    private let sessionID: UUID?
     @State private var selectedType: DrinkType
     @State private var servingInput: DrinkServingInput
     @State private var consumptionTime: Date
@@ -13,9 +14,10 @@ struct AddDrinkView: View {
     @State private var pendingScan: DrinkBarcode?
     @State private var showingDeleteConfirmation = false
 
-    init(viewModel: SessionViewModel, drink: Drink? = nil) {
+    init(viewModel: SessionViewModel, drink: Drink? = nil, sessionID: UUID? = nil) {
         self.viewModel = viewModel
         existingDrink = drink
+        self.sessionID = sessionID ?? viewModel.activeSessionID
         _selectedType = State(initialValue: drink?.type ?? .beer)
         _servingInput = State(initialValue: DrinkServingInput(
             amountText: Self.inputText(drink?.amountOz ?? DrinkType.beer.defaultAmount),
@@ -26,6 +28,7 @@ struct AddDrinkView: View {
     }
 
     var body: some View {
+        let conflict = viewModel.editConflict(for: existingDrink, sessionID: sessionID)
         NavigationStack {
             Form {
                 if let barcode {
@@ -84,12 +87,17 @@ struct AddDrinkView: View {
                         Text("Enter an amount greater than zero, an ABV from 0–100%, and a time that is not in the future.")
                             .font(.caption).foregroundStyle(AppTheme.destructive)
                     }
-                    if existingDrink != nil {
+                    if existingDrink != nil && conflict == nil {
                         Button("Delete Drink", role: .destructive) { showingDeleteConfirmation = true }
                     }
                 }
             }
             .readableForm()
+            .safeAreaInset(edge: .top) {
+                if let conflict {
+                    Text(conflict).foregroundStyle(AppTheme.destructive).padding().frame(maxWidth: .infinity).background(.bar)
+                }
+            }
             .scrollDismissesKeyboard(.interactively)
             .navigationTitle(existingDrink == nil ? "Add Drink" : "Edit Drink")
             .navigationBarTitleDisplayMode(.inline)
@@ -103,14 +111,13 @@ struct AddDrinkView: View {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel", systemImage: "xmark") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
                     Button(existingDrink == nil ? "Add Drink" : "Save Changes", systemImage: "checkmark", action: saveDrink)
-                        .disabled(!isValidInput || viewModel.storageError != nil)
+                        .disabled(conflict != nil || !isValidInput || viewModel.storageError != nil)
                 }
             }
             .confirmationDialog("Delete This Drink?", isPresented: $showingDeleteConfirmation, titleVisibility: .visible) {
                 Button("Delete Drink", role: .destructive) {
-                    if let drink = existingDrink {
-                        viewModel.deleteDrink(id: drink.id)
-                        if viewModel.storageError == nil { dismiss() }
+                    if let drink = existingDrink, let sessionID, viewModel.deleteDrink(drink, sessionID: sessionID) {
+                        dismiss()
                     }
                 }
             }
@@ -150,7 +157,8 @@ struct AddDrinkView: View {
     }
     private func saveDrink() {
         guard isValidInput, let draft else { return }
-        let saved = existingDrink == nil ? viewModel.addDrink(draft) : viewModel.updateDrink(draft)
+        let saved = existingDrink == nil ? viewModel.addDrink(draft)
+            : viewModel.updateDrink(draft, replacing: existingDrink, sessionID: sessionID)
         if saved { dismiss() }
     }
     private static func inputText(_ value: Double) -> String {

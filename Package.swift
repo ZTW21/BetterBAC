@@ -8,11 +8,11 @@ let package = Package(
     products: [.library(name: "ClearSipCore", targets: ["ClearSipCore"])],
     targets: [
         .target(name: "ClearSipCore", path: "BetterBAC", exclude: [
-            "Assets.xcassets", "BetterBACApp.swift", "Info.plist", "Managers", "Preview Content", "Views",
+            "Assets.xcassets", "BetterBACApp.swift", "BetterBAC.entitlements", "Info.plist", "Managers", "Preview Content", "Views",
             "ViewModels/ProfileViewModel.swift", "Utilities/AppTheme.swift", "Utilities/AppLayout.swift", "PrivacyInfo.xcprivacy"
         ], sources: [
             "Models", "Utilities/SessionMetricsCalculator.swift", "Utilities/PersistenceManager.swift",
-            "ViewModels/SessionViewModel.swift"
+            "Utilities/JournalSyncController.swift", "ViewModels/SessionViewModel.swift"
         ]),
         .testTarget(name: "ClearSipCoreTests", dependencies: ["ClearSipCore"], path: "Tests")
     ],

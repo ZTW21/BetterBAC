@@ -170,7 +170,7 @@ final class ClearSipCoreTests: XCTestCase {
         XCTAssertEqual(model.drinks.map(\.timestamp), [now, backdated, later])
         XCTAssertEqual(model.drinks.map(\.amountOz), [12, 16, 16])
         XCTAssertEqual(model.drinks.map(\.abvPercent), [5, 6.25, 6.25])
-        model.clearAllDrinks(at: later)
+        model.clearAllDrinks(sessionID: try XCTUnwrap(model.activeSessionID), at: later)
         XCTAssertEqual(model.logScannedDrink(code, at: later), .needsDetails)
         XCTAssertTrue(model.drinks.isEmpty)
     }
@@ -262,7 +262,7 @@ final class ClearSipCoreTests: XCTestCase {
         XCTAssertEqual(model.metrics.firstDrinkTime, now.addingTimeInterval(-24 * 3600))
     }
 
-    @MainActor func testEditDeleteClearAndInputValidation() async {
+    @MainActor func testEditDeleteClearAndInputValidation() async throws {
         let (store, defaults, suite) = isolatedStore()
         defer { defaults.removePersistentDomain(forName: suite) }
         let model = SessionViewModel(persistence: store, at: now)
@@ -279,7 +279,7 @@ final class ClearSipCoreTests: XCTestCase {
         XCTAssertNil(model.metrics.firstDrinkTime)
         XCTAssertTrue(model.drinks.isEmpty)
         XCTAssertTrue(model.addDrink(drink(now), at: now))
-        model.clearAllDrinks(at: now)
+        model.clearAllDrinks(sessionID: try XCTUnwrap(model.activeSessionID), at: now)
         XCTAssertTrue(model.drinks.isEmpty)
         XCTAssertTrue(model.sessions.isEmpty)
     }
@@ -378,7 +378,7 @@ final class ClearSipCoreTests: XCTestCase {
         XCTAssertNil(activity)
         XCTAssertTrue(reopened.addDrink(drink(later), at: later))
         XCTAssertNotNil(activity)
-        reopened.clearAllDrinks(at: later)
+        reopened.clearAllDrinks(sessionID: try XCTUnwrap(reopened.activeSessionID), at: later)
         XCTAssertNil(activity)
     }
 
@@ -602,7 +602,7 @@ final class ClearSipCoreTests: XCTestCase {
         let model = SessionViewModel(persistence: store, at: now)
         XCTAssertNotNil(model.storageError)
         XCTAssertFalse(model.addDrink(drink(now), at: now))
-        model.clearAllDrinks(at: now)
+        model.clearAllDrinks(sessionID: UUID(), at: now)
         XCTAssertEqual(defaults.data(forKey: "drinkingSessions"), invalid)
         XCTAssertEqual(defaults.data(forKey: "drinks"), originalDrinks)
         XCTAssertNil(defaults.object(forKey: PersistenceManager.storageKey))

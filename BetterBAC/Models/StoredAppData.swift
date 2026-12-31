@@ -6,4 +6,6 @@ struct StoredAppData: Codable, Equatable {
     var activeSessionID: UUID?
     var drinks: [Drink] = []
     var sessions: [DrinkingSession] = []
+    var paceTarget: Double?
+    var sync: JournalSyncState?
 }

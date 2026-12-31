@@ -3,6 +3,7 @@ import Combine
 
 @MainActor
 final class SessionViewModel: ObservableObject {
+    @Published private(set) var activeSessionID: UUID?
     @Published private(set) var drinks: [Drink] = []
     @Published private(set) var sessions: [DrinkingSession] = []
     @Published private(set) var metrics = SessionMetrics()
@@ -13,14 +14,13 @@ final class SessionViewModel: ObservableObject {
 
     private let persistence: PersistenceManager
     private let onActivityChange: @MainActor (SessionActivity?) -> Void
-    private var activeSessionID: UUID?
+    private enum Conflict: Error { case staleDrink, replacedSession }
     static let idleGap: TimeInterval = 8 * 3600
 
     init(persistence: PersistenceManager = .shared, at time: Date = Date(),
          onActivityChange: @escaping @MainActor (SessionActivity?) -> Void = { _ in }) {
         self.persistence = persistence
         self.onActivityChange = onActivityChange
-        paceTarget = persistence.paceTarget
         evaluationTime = time
         reload(at: time)
     }
@@ -50,9 +50,7 @@ final class SessionViewModel: ObservableObject {
     func setPaceTarget(_ target: Double?, at time: Date = Date()) {
         guard storageError == nil else { return }
         if let target, !target.isFinite || target < 0 { return }
-        persistence.paceTarget = target
-        paceTarget = target
-        refresh(at: time)
+        _ = mutate(at: time) { $0.paceTarget = target }
     }
 
     func dismissHydrationNudge() { hydrationNudgeDismissedAtCount = drinks.count }
@@ -87,33 +85,65 @@ final class SessionViewModel: ObservableObject {
         }
     }
 
+    func editConflict(for drink: Drink?, sessionID: UUID? = nil) -> String? {
+        guard let drink, (sessionID != nil && sessionID != activeSessionID) || !drinks.contains(drink) else { return nil }
+        return "This drink or its session changed. Tap Cancel to review your latest log before editing or deleting."
+    }
+
     @discardableResult
-    func updateDrink(_ drink: Drink, at time: Date = Date()) -> Bool {
+    func updateDrink(_ drink: Drink, replacing original: Drink? = nil, sessionID: UUID? = nil, at time: Date = Date()) -> Bool {
         guard drink.isValid, drink.timestamp <= time else { return false }
         return mutate(at: time) { data in
-            guard let index = data.drinks.firstIndex(where: { $0.id == drink.id }) else { return }
+            guard sessionID == nil || data.activeSessionID == sessionID,
+                  let index = data.drinks.firstIndex(where: { $0.id == drink.id }),
+                  original == nil || original == data.drinks[index] else { throw Conflict.staleDrink }
             data.drinks[index] = drink
             data.drinks.sort { $0.timestamp < $1.timestamp }
         }
     }
 
     func deleteDrink(id: UUID, at time: Date = Date()) {
-        _ = mutate(at: time) { data in
-            data.drinks.removeAll { $0.id == id }
+        guard let activeSessionID, let original = drinks.first(where: { $0.id == id }) else { return }
+        deleteDrink(original, sessionID: activeSessionID, at: time)
+    }
+
+    @discardableResult
+    func deleteDrink(_ original: Drink, sessionID: UUID, at time: Date = Date()) -> Bool {
+        mutate(at: time, intent: .deleteDrink) { data in
+            guard data.activeSessionID == sessionID,
+                  let index = data.drinks.firstIndex(of: original) else { throw Conflict.staleDrink }
+            data.drinks.remove(at: index)
             if data.drinks.isEmpty { data.activeSessionID = nil }
         }
     }
 
-    func clearAllDrinks(at time: Date = Date()) {
-        if mutate(at: time, { $0.drinks = []; $0.activeSessionID = nil }) { hydrationNudgeDismissedAtCount = 0 }
+    func clearAllDrinks(sessionID: UUID, at time: Date = Date()) {
+        _ = mutate(at: time, intent: .finishLog) { data in
+            guard data.activeSessionID == sessionID else { throw Conflict.replacedSession }
+            data.drinks = []
+            data.activeSessionID = nil
+        }
     }
 
-    func endSession(at time: Date = Date()) {
-        if mutate(at: time, { Self.archive(&$0, at: time) }) { hydrationNudgeDismissedAtCount = 0 }
+    @discardableResult
+    func endSession(sessionID: UUID? = nil, at time: Date = Date()) -> Bool {
+        guard let displayedID = sessionID ?? activeSessionID else { return false }
+        return mutate(at: time, intent: .finishLog) { data in
+            guard data.activeSessionID == displayedID else { throw Conflict.replacedSession }
+            Self.archive(&data, at: time)
+        }
     }
 
     func deleteSession(id: UUID) {
         _ = mutate(at: evaluationTime) { $0.sessions.removeAll { $0.id == id } }
+    }
+
+    func renameSession(id: UUID, name: String) {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        _ = mutate(at: Date()) { data in
+            guard let index = data.sessions.firstIndex(where: { $0.id == id }) else { return }
+            data.sessions[index].name = trimmed.isEmpty ? nil : trimmed
+        }
     }
 
     private static func archive(_ data: inout StoredAppData, at time: Date) {
@@ -125,11 +155,12 @@ final class SessionViewModel: ObservableObject {
         data.activeSessionID = nil
     }
 
-    private func mutate(at time: Date, _ mutation: (inout StoredAppData) throws -> Void) -> Bool {
+    private func mutate(at time: Date, intent: StoredAppData.Edit = .change,
+                        _ mutation: (inout StoredAppData) throws -> Void) -> Bool {
         do {
             let oldCount = drinks.count
             var addedDrink = false
-            let saved = try persistence.update { data in
+            let saved = try persistence.update(intent: intent) { data in
                 let sessionID = data.activeSessionID
                 let count = data.drinks.count
                 try mutation(&data)
@@ -139,6 +170,9 @@ final class SessionViewModel: ObservableObject {
             apply(saved, at: time, addedDrink: addedDrink)
             if drinks.count < oldCount { hydrationNudgeDismissedAtCount = min(hydrationNudgeDismissedAtCount, drinks.count) }
             return true
+        } catch is Conflict {
+            reload(at: time)
+            return false
         } catch {
             storageError = "Unable to save your log. \(error.localizedDescription)"
             return false
@@ -148,6 +182,7 @@ final class SessionViewModel: ObservableObject {
     private func apply(_ data: StoredAppData, at time: Date, addedDrink: Bool = false) {
         if activeSessionID != data.activeSessionID { hydrationNudgeDismissedAtCount = 0 }
         activeSessionID = data.activeSessionID
+        paceTarget = data.paceTarget
         drinks = data.drinks
         sessions = data.sessions.sorted { $0.startTime > $1.startTime }
         storageError = nil
