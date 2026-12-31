@@ -12,6 +12,38 @@ final class PersistenceManager {
         set { defaults.set(newValue, forKey: "paceTarget") }
     }
 
+    enum ActivityStatus: String {
+        case presented, dismissed, expired
+    }
+
+    private static let activityKey = "sessionLiveActivity"
+
+    private func activityStatus(for sessionID: UUID) -> ActivityStatus? {
+        guard let value = defaults.dictionary(forKey: Self.activityKey)?[sessionID.uuidString] as? String else {
+            return nil
+        }
+        return ActivityStatus(rawValue: value)
+    }
+
+    func recordActivity(_ status: ActivityStatus, for sessionID: UUID) {
+        let previous = activityStatus(for: sessionID)
+        guard previous != status else { return }
+        // iOS may remove an already ended activity from the Lock Screen later.
+        if previous == .expired && status == .dismissed { return }
+        if previous == .dismissed && status == .expired { return }
+        // Only the current session needs a record.
+        defaults.set([sessionID.uuidString: status.rawValue], forKey: Self.activityKey)
+    }
+
+    func canStartActivity(for session: SessionActivity) -> Bool {
+        switch activityStatus(for: session.sessionID) {
+        case nil: return true
+        case .expired: return session.addedDrink
+        // A swipe while the app was suspended can leave no activity or callback.
+        case .presented, .dismissed: return false
+        }
+    }
+
     func loadExistingData() throws -> StoredAppData? {
         guard let data = defaults.data(forKey: Self.storageKey) else { return nil }
         let decoded = try JSONDecoder().decode(StoredAppData.self, from: data)

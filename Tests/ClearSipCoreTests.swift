@@ -249,6 +249,92 @@ final class ClearSipCoreTests: XCTestCase {
         XCTAssertNil(activity)
     }
 
+    @MainActor func testDismissalSurvivesColdRelaunchUntilSessionChanges() async throws {
+        let (store, defaults, suite) = isolatedStore()
+        defer { defaults.removePersistentDomain(forName: suite) }
+        var activity: SessionActivity?
+        let model = SessionViewModel(persistence: store, at: now) { activity = $0 }
+        XCTAssertTrue(model.addDrink(drink(now), at: now))
+        let initial = try XCTUnwrap(activity)
+        XCTAssertTrue(store.canStartActivity(for: initial))
+        store.recordActivity(.presented, for: initial.sessionID)
+        store.recordActivity(.dismissed, for: initial.sessionID)
+
+        let freshStore = PersistenceManager(defaults: try XCTUnwrap(UserDefaults(suiteName: suite)))
+        activity = nil
+        let reopened = SessionViewModel(persistence: freshStore, at: now) { activity = $0 }
+        XCTAssertFalse(freshStore.canStartActivity(for: try XCTUnwrap(activity)))
+        XCTAssertTrue(reopened.addDrink(drink(now), at: now))
+        XCTAssertFalse(freshStore.canStartActivity(for: try XCTUnwrap(activity)))
+        reopened.endSession(at: now)
+        XCTAssertTrue(reopened.addDrink(drink(now), at: now))
+        let next = try XCTUnwrap(activity)
+        XCTAssertNotEqual(initial.sessionID, next.sessionID)
+        XCTAssertTrue(freshStore.canStartActivity(for: next))
+    }
+
+    @MainActor func testMissingActivityOnColdLaunchStaysHiddenWithoutDismissalCallback() async throws {
+        let (store, defaults, suite) = isolatedStore()
+        defer { defaults.removePersistentDomain(forName: suite) }
+        var activity: SessionActivity?
+        let model = SessionViewModel(persistence: store, at: now) { activity = $0 }
+        XCTAssertTrue(model.addDrink(drink(now), at: now))
+        store.recordActivity(.presented, for: try XCTUnwrap(activity).sessionID)
+
+        let freshStore = PersistenceManager(defaults: try XCTUnwrap(UserDefaults(suiteName: suite)))
+        activity = nil
+        let reopened = SessionViewModel(persistence: freshStore, at: now) { activity = $0 }
+        XCTAssertFalse(freshStore.canStartActivity(for: try XCTUnwrap(activity)))
+        XCTAssertTrue(reopened.addDrink(drink(now), at: now))
+        XCTAssertFalse(freshStore.canStartActivity(for: try XCTUnwrap(activity)))
+    }
+
+    @MainActor func testExpiredActivityRequiresANewDrinkInTheSameSession() async throws {
+        let (store, defaults, suite) = isolatedStore()
+        defer { defaults.removePersistentDomain(forName: suite) }
+        var activity: SessionActivity?
+        let model = SessionViewModel(persistence: store, at: now) { activity = $0 }
+        XCTAssertTrue(model.addDrink(drink(now), at: now))
+        let id = try XCTUnwrap(activity).sessionID
+        store.recordActivity(.presented, for: id)
+        let last = drink(now.addingTimeInterval(3600))
+        XCTAssertTrue(model.addDrink(last, at: last.timestamp))
+        store.recordActivity(.expired, for: id)
+        store.recordActivity(.dismissed, for: id)
+
+        let later = now.addingTimeInterval(8 * 3600)
+        let freshStore = PersistenceManager(defaults: try XCTUnwrap(UserDefaults(suiteName: suite)))
+        let reopened = SessionViewModel(persistence: freshStore, at: later) { activity = $0 }
+        XCTAssertFalse(freshStore.canStartActivity(for: try XCTUnwrap(activity)))
+        reopened.refresh(at: later.addingTimeInterval(60))
+        XCTAssertFalse(freshStore.canStartActivity(for: try XCTUnwrap(activity)))
+        reopened.setPaceTarget(1.5, at: later)
+        XCTAssertFalse(freshStore.canStartActivity(for: try XCTUnwrap(activity)))
+        XCTAssertTrue(reopened.addDrink(last, at: later))
+        XCTAssertFalse(freshStore.canStartActivity(for: try XCTUnwrap(activity)))
+        XCTAssertTrue(reopened.addDrink(drink(later, abv: 0), at: later))
+        let renewed = try XCTUnwrap(activity)
+        XCTAssertEqual(renewed.sessionID, id)
+        XCTAssertTrue(freshStore.canStartActivity(for: renewed))
+        freshStore.recordActivity(.presented, for: id)
+        XCTAssertFalse(freshStore.canStartActivity(for: renewed))
+    }
+
+    func testActivityPaceTargetDistinguishesSmallPositiveValuesFromZero() {
+        func label(_ target: Double?, locale: String = "en_US") -> String? {
+            SessionActivity.State(firstDrinkTime: now, drinkCount: 1, standardDrinks: 1,
+                                  paceTarget: target, updatedAt: now)
+                .formattedPaceTarget(locale: Locale(identifier: locale))
+        }
+        XCTAssertNil(label(nil))
+        XCTAssertEqual(label(0), "0.0")
+        XCTAssertEqual(label(Double.leastNonzeroMagnitude), "<0.001")
+        XCTAssertEqual(label(0.0004), "<0.001")
+        XCTAssertEqual(label(0.0005, locale: "fr_FR"), "<0,001")
+        XCTAssertEqual(label(0.001), "0.001")
+        XCTAssertEqual(label(1.25), "1.25")
+    }
+
     @MainActor func testFailedSaveDoesNotDismissActivity() async throws {
         let (store, defaults, suite) = isolatedStore()
         defer { defaults.removePersistentDomain(forName: suite) }

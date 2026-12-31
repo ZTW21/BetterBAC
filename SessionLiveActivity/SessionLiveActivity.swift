@@ -93,9 +93,9 @@ private struct SessionDisplay {
                 metric("Drinks", value: state.drinkCount.formatted())
                 Spacer()
                 metric("Avg pace", value: pace)
-                if let target = state.paceTarget {
+                if let target = state.formattedPaceTarget() {
                     Spacer()
-                    metric("Target", value: target.formatted(.number.precision(.fractionLength(1...3))))
+                    metric("Target", value: target)
                 }
             }
             HStack {

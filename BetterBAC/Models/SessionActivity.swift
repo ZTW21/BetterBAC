@@ -3,10 +3,12 @@ import Foundation
 struct SessionActivity: Equatable {
     let sessionID: UUID
     let state: State
+    let addedDrink: Bool
 
-    init?(sessionID: UUID?, metrics: SessionMetrics, paceTarget: Double?, at time: Date) {
+    init?(sessionID: UUID?, metrics: SessionMetrics, paceTarget: Double?, at time: Date, addedDrink: Bool = false) {
         guard let sessionID, let first = metrics.firstDrinkTime, metrics.drinkCount > 0 else { return nil }
         self.sessionID = sessionID
+        self.addedDrink = addedDrink
         state = State(firstDrinkTime: first, drinkCount: metrics.drinkCount, standardDrinks: metrics.standardDrinks,
                       paceTarget: paceTarget, updatedAt: time)
     }
@@ -20,6 +22,16 @@ struct SessionActivity: Equatable {
 
         func pace(at time: Date) -> Double {
             SessionPace.average(total: standardDrinks, first: firstDrinkTime, at: time)
+        }
+
+        func formattedPaceTarget(locale: Locale = .current) -> String? {
+            guard let paceTarget else { return nil }
+            let format = FloatingPointFormatStyle<Double>(locale: locale).precision(.fractionLength(1...3))
+            let smallestDisplayedTarget = 0.001
+            if paceTarget > 0, paceTarget < smallestDisplayedTarget {
+                return "<" + smallestDisplayedTarget.formatted(format)
+            }
+            return paceTarget.formatted(format)
         }
 
         // The one-decimal display falls by a tenth when the average crosses

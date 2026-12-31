@@ -9,7 +9,9 @@ final class SessionActivityManager {
     nonisolated static let refreshID = "com.ZackWilson.BetterBAC.refreshSessionPace"
     private typealias LiveActivity = Activity<SessionActivityAttributes>
     private let logger = Logger(subsystem: Bundle.main.bundleIdentifier ?? "PourTime", category: "LiveActivity")
+    private let store = PersistenceManager.shared
     private var current: LiveActivity?
+    private var observation: Task<Void, Never>?
     private var pending: Task<Void, Never>?
 
     func sync(_ session: SessionActivity?) {
@@ -24,7 +26,6 @@ final class SessionActivityManager {
     func refreshInBackground() async {
         guard !Task.isCancelled, !LiveActivity.activities.isEmpty else { return }
         // Re-read the saved log so a delayed task cannot restore an old session.
-        let store = PersistenceManager.shared
         do {
             guard let data = try store.loadExistingData() else { return }
             let now = Date()
@@ -51,40 +52,67 @@ final class SessionActivityManager {
         }
     }
 
+    private func track(_ activity: LiveActivity?) {
+        guard current?.id != activity?.id else { return }
+        observation?.cancel()
+        current = activity
+        guard let activity else { return }
+        let id = activity.attributes.sessionID
+        store.recordActivity(.presented, for: id)
+        observation = Task { [weak self] in
+            for await state in activity.activityStateUpdates {
+                guard !Task.isCancelled, self?.current?.id == activity.id else { return }
+                self?.recordTermination(state, for: id)
+            }
+        }
+    }
+
+    private func recordTermination(_ state: ActivityState, for id: UUID) {
+        switch state {
+        case .ended: store.recordActivity(.expired, for: id)
+        case .dismissed: store.recordActivity(.dismissed, for: id)
+        default: break
+        }
+    }
+
     private func reconcile(_ session: SessionActivity?) async {
         let enabled = ActivityAuthorizationInfo().areActivitiesEnabled
-        var matching: LiveActivity?
-        for activity in LiveActivity.activities {
-            if enabled, activity.attributes.sessionID == session?.sessionID, matching == nil,
-               activity.activityState == .active || activity.activityState == .stale {
-                matching = activity
-            } else {
-                await activity.end(nil, dismissalPolicy: .immediate)
-            }
+        let activities = LiveActivity.activities
+        let matching = activities.first {
+            enabled && $0.attributes.sessionID == session?.sessionID &&
+                ($0.activityState == .active || $0.activityState == .stale)
+        }
+        // A foreground refresh can arrive before the state update stream catches up.
+        if matching == nil, let session {
+            let previous = current?.attributes.sessionID == session.sessionID ? current :
+                activities.first { $0.attributes.sessionID == session.sessionID }
+            if let previous { recordTermination(previous.activityState, for: session.sessionID) }
+        }
+        track(matching)
+        for activity in activities where activity.id != matching?.id {
+            await activity.end(nil, dismissalPolicy: .immediate)
         }
 
         guard enabled, let session else {
             scheduleRefresh(at: nil)
-            current = nil
             return
         }
         let content = ActivityContent(state: session.state, staleDate: session.state.staleDate)
         if let matching {
-            current = matching
             await matching.update(content)
             scheduleRefresh(at: content.staleDate)
             return
         }
 
-        // Respect a swipe to dismiss during this session, including on timer ticks.
-        if current?.attributes.sessionID == session.sessionID, current?.activityState == .dismissed { return }
-        guard UIApplication.shared.applicationState == .active else { return }
+        guard UIApplication.shared.applicationState == .active,
+              store.canStartActivity(for: session) else { return }
         do {
-            current = try LiveActivity.request(
+            let activity = try LiveActivity.request(
                 attributes: SessionActivityAttributes(sessionID: session.sessionID),
                 content: content,
                 pushType: nil
             )
+            track(activity)
         } catch {
             logger.error("Unable to start session Live Activity: \(error.localizedDescription, privacy: .private)")
         }
