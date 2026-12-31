@@ -30,6 +30,12 @@ Before release, associate the app ID with `iCloud.com.ZackWilson.BetterBAC` and 
 
 For device verification, use two signed devices with the same test Apple Account. Migrate an existing log, interrupt a large upload, then relaunch. Compare active drinks, named sessions, charts, photo and target on a fresh install. Edit offline on both devices, reconnect, and check for duplicates and orphaned drinks after deletion. Verify sign-out, Drive disabled, account changes, retry, toggling and explicit removal with disposable data. Foreground pulls run on activation and every minute. Background App Refresh timing is up to iOS.
 
+## Barcode logging
+
+In Add Drink, choose Scan Barcode and point the camera at one UPC-A, EAN-8, or EAN-13 label. You can also type the digits. For a new code, check the type, enter the amount you drank and the label ABV, then save. Repeat scans immediately log the most recent matching serving from your active or saved sessions. Tap the entry to correct it. Deleting every matching entry removes the association.
+
+Pour Time reads barcodes on device and stores the code with the drink. It does not save camera images or contact a product database.
+
 ## Session Live Activity
 
 On iPhone, the first logged drink starts a Live Activity when iOS allows it. Count includes every entry, including 0% drinks. Set or remove a personal pace target under Profile → Settings.

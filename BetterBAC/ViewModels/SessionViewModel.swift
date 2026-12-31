@@ -55,6 +55,21 @@ final class SessionViewModel: ObservableObject {
 
     func dismissHydrationNudge() { hydrationNudgeDismissedAtCount = drinks.count }
 
+    enum BarcodeLogResult: Equatable {
+        case logged, needsDetails, failed
+    }
+
+    func logScannedDrink(_ barcode: DrinkBarcode, consumedAt: Date? = nil, at time: Date = Date()) -> BarcodeLogResult {
+        guard storageError == nil else { return .failed }
+        // Use the log itself so corrections and deletions also update future scans.
+        let logs = [drinks] + sessions.map(\.drinks)
+        let matches = logs.compactMap { log in log.last { $0.barcode == barcode } }
+        guard let previous = matches.max(by: { $0.timestamp < $1.timestamp }) else { return .needsDetails }
+        let drink = Drink(timestamp: consumedAt ?? time, type: previous.type, amountOz: previous.amountOz,
+                          abvPercent: previous.abvPercent, barcode: barcode)
+        return addDrink(drink, at: time) ? .logged : .failed
+    }
+
     @discardableResult
     func addDrink(_ drink: Drink, at time: Date = Date()) -> Bool {
         guard drink.isValid, drink.timestamp <= time else { return false }
