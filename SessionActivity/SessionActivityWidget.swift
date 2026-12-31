@@ -28,7 +28,7 @@ struct SessionActivityWidget: Widget {
     @ViewBuilder
     private func summary(_ context: ActivityViewContext<SessionAttributes>) -> some View {
         if context.isStale {
-            Label("Estimate ended", systemImage: "clock.badge.checkmark")
+            Label("BAC update pending", systemImage: "clock.arrow.circlepath")
                 .foregroundStyle(.white).padding()
         } else {
             BACSummary(reading: context.state)
@@ -39,7 +39,7 @@ struct SessionActivityWidget: Widget {
     @ViewBuilder
     private func compact(_ context: ActivityViewContext<SessionAttributes>) -> some View {
         if context.isStale {
-            Image(systemName: "clock.badge.checkmark").accessibilityLabel("Estimate ended")
+            Image(systemName: "clock.arrow.circlepath").accessibilityLabel("BAC update pending")
         } else {
             BACValue(reading: context.state).font(.caption.bold())
         }

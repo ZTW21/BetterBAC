@@ -303,6 +303,121 @@ final class ClearSipCoreTests: XCTestCase {
         XCTAssertTrue(model.sessions.isEmpty)
     }
 
+    @MainActor func testOverlappingBackdatedDrinksRestoreCumulativeBACAcrossRelaunch() async throws {
+        let (store, defaults, suite) = isolatedStore()
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let settings = BACSettings(kilograms: 70, distribution: .male)
+        try store.update { $0.profile = UserProfile(bacSettings: settings) }
+        let first = drink(now.addingTimeInterval(-3 * 3600))
+        let second = drink(first.timestamp)
+        let model = SessionViewModel(persistence: store, at: now)
+        XCTAssertTrue(model.addDrink(first, at: now))
+        XCTAssertNil(model.liveSession)
+        let archivedID = try XCTUnwrap(model.sessions.first).id
+
+        let reopened = SessionViewModel(persistence: store, at: now)
+        XCTAssertTrue(reopened.addDrink(second, at: now))
+        XCTAssertTrue(reopened.addDrink(second, at: now))
+        let live = try XCTUnwrap(reopened.liveSession)
+        XCTAssertEqual(live.id, archivedID)
+        XCTAssertEqual(live.reading, settings.estimate(drinks: [first, second], at: now))
+        XCTAssertGreaterThan(live.reading.percent, 0)
+        XCTAssertLessThan(live.reading.nextRefresh, live.reading.soberTime)
+        XCTAssertTrue(reopened.sessions.isEmpty)
+        XCTAssertEqual(Set(try store.loadData().drinks), Set([first, second]))
+
+        reopened.refresh(at: live.reading.soberTime)
+        XCTAssertEqual(reopened.sessions.map(\.id), [archivedID])
+        XCTAssertEqual(reopened.sessions.first?.drinks.count, 2)
+    }
+
+    @MainActor func testExpiredBackdateDoesNotAbsorbANewerLiveSession() async throws {
+        let (store, defaults, suite) = isolatedStore()
+        defer { defaults.removePersistentDomain(forName: suite) }
+        try store.update { $0.profile = UserProfile(bacSettings: BACSettings(kilograms: 70, distribution: .male)) }
+        let model = SessionViewModel(persistence: store, at: now)
+        let first = drink(now.addingTimeInterval(-6 * 3600))
+        let second = drink(first.timestamp.addingTimeInterval(60))
+        let current = drink(now)
+        XCTAssertTrue(model.addDrink(first, at: now))
+        XCTAssertTrue(model.addDrink(current, at: now))
+        let live = try XCTUnwrap(model.liveSession)
+        XCTAssertTrue(model.addDrink(second, at: now))
+        XCTAssertEqual(model.drinks, [current])
+        XCTAssertEqual(model.liveSession, live)
+        XCTAssertEqual(model.sessions.map(\.drinks), [[first, second]])
+    }
+
+    @MainActor func testEarlierDrinkCanBridgeAutomaticArchivesButLeavesManualHistoryAlone() async throws {
+        let (store, defaults, suite) = isolatedStore()
+        defer { defaults.removePersistentDomain(forName: suite) }
+        try store.update { $0.profile = UserProfile(bacSettings: BACSettings(kilograms: 70, distribution: .male)) }
+        let model = SessionViewModel(persistence: store, at: now)
+        let manual = drink(now.addingTimeInterval(-6 * 3600))
+        XCTAssertTrue(model.addDrink(manual, at: manual.timestamp))
+        model.endSession(at: now.addingTimeInterval(-5 * 3600))
+
+        let first = drink(now.addingTimeInterval(-4 * 3600))
+        let later = drink(now.addingTimeInterval(-2 * 3600))
+        let earlier = drink(now.addingTimeInterval(-5 * 3600 - 60))
+        XCTAssertTrue(model.addDrink(first, at: now))
+        XCTAssertTrue(model.addDrink(later, at: now))
+        XCTAssertEqual(model.sessions.count, 3)
+        XCTAssertTrue(model.addDrink(earlier, at: now))
+        XCTAssertEqual(model.drinks, [earlier, first, later])
+        XCTAssertNotNil(model.liveSession)
+        XCTAssertEqual(model.sessions.map(\.drinks), [[manual]])
+    }
+
+    @MainActor func testExpiryDuringEditingRejectsSaveAndDeleteWithoutChangingHistory() async throws {
+        let (store, defaults, suite) = isolatedStore()
+        defer { defaults.removePersistentDomain(forName: suite) }
+        try store.update { $0.profile = UserProfile(bacSettings: BACSettings(kilograms: 70, distribution: .male)) }
+        let model = SessionViewModel(persistence: store, at: now)
+        let original = drink(now)
+        XCTAssertTrue(model.addDrink(original, at: now))
+        var draft = original
+        draft.amountOz *= 2
+        let end = try XCTUnwrap(model.liveSession).reading.soberTime
+
+        // A background refresh can archive the session before the editor sees it.
+        let background = SessionViewModel(persistence: store, at: end)
+        XCTAssertEqual(background.sessions.first?.drinks, [original])
+        XCTAssertFalse(model.updateDrink(draft, at: end))
+        XCTAssertTrue(model.storageError?.contains("no longer in the active log") == true)
+        model.refresh(at: end)
+        XCTAssertNil(model.storageError)
+        XCTAssertFalse(model.deleteDrink(id: original.id, at: end))
+        XCTAssertTrue(model.storageError?.contains("no longer in the active log") == true)
+        let saved = try store.loadData()
+        XCTAssertEqual(saved.sessions, background.sessions)
+        XCTAssertTrue(saved.drinks.isEmpty)
+    }
+
+    @MainActor func testActivityPublicationSurvivesRelaunchUntilSessionEnds() async throws {
+        let (store, defaults, suite) = isolatedStore()
+        defer { defaults.removePersistentDomain(forName: suite) }
+        try store.update { $0.profile = UserProfile(bacSettings: BACSettings(kilograms: 70, distribution: .male)) }
+        let model = SessionViewModel(persistence: store, at: now)
+        XCTAssertTrue(model.addDrink(drink(now), at: now))
+        let session = try XCTUnwrap(model.liveSession)
+        store.publishedActivitySessionID = session.id
+
+        let reopened = PersistenceManager(defaults: defaults)
+        XCTAssertEqual(reopened.publishedActivitySessionID, session.id)
+        XCTAssertTrue(model.addDrink(drink(now), at: now))
+        XCTAssertEqual(reopened.publishedActivitySessionID, session.id)
+        model.endSession(at: now)
+        XCTAssertNil(reopened.publishedActivitySessionID)
+
+        XCTAssertTrue(model.addDrink(drink(now), at: now))
+        let next = try XCTUnwrap(model.liveSession)
+        XCTAssertNotEqual(next.id, session.id)
+        reopened.publishedActivitySessionID = next.id
+        model.refresh(at: next.reading.soberTime)
+        XCTAssertNil(store.publishedActivitySessionID)
+    }
+
     @MainActor func testAddAfterMissedDeadlineAndBackdatedRetry() async throws {
         let (store, defaults, suite) = isolatedStore()
         defer { defaults.removePersistentDomain(forName: suite) }

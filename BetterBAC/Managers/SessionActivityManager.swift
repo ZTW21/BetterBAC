@@ -11,7 +11,7 @@ final class SessionActivityManager {
     private typealias SessionActivity = Activity<SessionAttributes>
     private let logger = Logger(subsystem: "com.ZackWilson.BetterBAC", category: "LiveActivity")
     private var pending: Task<Void, Never>?
-    private var current: SessionActivity?
+    private let persistence = PersistenceManager.shared
     private var scheduledRefresh: Date?
 
     /// Serialize ActivityKit writes so a slow update cannot supersede a later edit or end.
@@ -44,21 +44,21 @@ final class SessionActivityManager {
                 await activity.end(nil, dismissalPolicy: .immediate)
             }
         }
-        guard enabled, let session else {
-            current = nil
-            return
-        }
+        guard enabled, let session else { return }
 
-        let content = ActivityContent(state: session.reading, staleDate: session.reading.soberTime)
+        let content = ActivityContent(state: session.reading, staleDate: session.reading.nextRefresh)
         if let match {
-            current = match
+            if persistence.publishedActivitySessionID != session.id {
+                persistence.publishedActivitySessionID = session.id
+            }
             await match.update(content)
         } else if allowStart, UIApplication.shared.applicationState == .active {
-            // Respect a swipe away during this session. ActivityKit handles the system prompt.
-            if let current, current.attributes.sessionID == session.id, current.activityState == .dismissed { return }
+            // A swipe while the app was terminated leaves no activity to observe on relaunch.
+            guard persistence.publishedActivitySessionID != session.id else { return }
             do {
-                current = try SessionActivity.request(attributes: SessionAttributes(sessionID: session.id),
-                                                      content: content, pushType: nil)
+                _ = try SessionActivity.request(attributes: SessionAttributes(sessionID: session.id),
+                                                content: content, pushType: nil)
+                persistence.publishedActivitySessionID = session.id
             } catch {
                 logger.error("Could not start the Live Activity. Will retry on the next refresh.")
             }

@@ -3,9 +3,15 @@ import Foundation
 final class PersistenceManager {
     static let shared = PersistenceManager()
     static let storageKey = "clearSipDataV2"
+    private static let publishedActivityKey = "publishedActivitySessionID"
     private let defaults: UserDefaults
 
     init(defaults: UserDefaults = .standard) { self.defaults = defaults }
+
+    var publishedActivitySessionID: UUID? {
+        get { defaults.string(forKey: Self.publishedActivityKey).flatMap(UUID.init(uuidString:)) }
+        set { defaults.set(newValue?.uuidString, forKey: Self.publishedActivityKey) }
+    }
 
     func loadData() throws -> StoredAppData {
         if let data = defaults.data(forKey: Self.storageKey) {
@@ -51,6 +57,9 @@ final class PersistenceManager {
         guard defaults.data(forKey: Self.storageKey) == encoded else {
             defaults.set(previous, forKey: Self.storageKey)
             throw PersistenceError.verificationFailed
+        }
+        if let publishedActivitySessionID, publishedActivitySessionID != data.activeSessionID {
+            self.publishedActivitySessionID = nil
         }
     }
 

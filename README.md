@@ -14,7 +14,7 @@ In Profile → Settings, enter a weight in kilograms and choose a Widmark factor
 
 Home and the Live Activity share a graph of the last 12 alcoholic drinks and the projection to zero. All drinks contribute to the calculation. Color changes at 0.050% and 0.080% are visual cues only. The widget receives only the session ID, times and estimated values. iOS handles Live Activity authorization. Touch and hold the Dynamic Island to expand it. A tap opens the app.
 
-The app refreshes on edits, every foreground minute, at estimated zero and on resume. iOS schedules background refresh opportunistically. The countdown runs independently, but BAC is a timestamped snapshot and iOS can delay updates or end the activity. At projected zero, stale content hides the estimate until the next refresh archives the session and dismisses the activity. Force-quitting can prevent background execution until relaunch. No push service is used.
+The app refreshes on edits, every foreground minute, at estimated zero and on resume. iOS schedules background refresh opportunistically. If the next displayed BAC change is overdue, the Live Activity hides the estimate and shows a pending update. At estimated zero, the next refresh archives the session and ends the activity. A dismissed activity stays hidden for that session, even after relaunch. Force-quitting can prevent background execution until relaunch. No push service is used.
 
 ## Development
 

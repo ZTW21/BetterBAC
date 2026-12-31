@@ -36,7 +36,7 @@ struct BACSummary: View {
                 }
                 Spacer(minLength: 6)
                 VStack(alignment: .trailing, spacing: 2) {
-                    Text("Sober by \(reading.soberTime, format: soberTimeFormat)")
+                    Text("Est. zero BAC at \(reading.soberTime, format: soberTimeFormat)")
                         .font(.subheadline.bold()).minimumScaleFactor(0.8)
                     Text(timerInterval: reading.asOf...reading.soberTime, countsDown: true)
                         .monospacedDigit().font(.caption)

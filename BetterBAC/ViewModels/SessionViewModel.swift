@@ -35,7 +35,7 @@ final class SessionViewModel: ObservableObject {
         do {
             var data = try persistence.loadData()
             if let end = Self.expiration(of: data, at: time) {
-                data = try persistence.update { Self.archive(&$0, at: end) }
+                data = try persistence.update { Self.archive(&$0, at: end, atEstimatedZero: true) }
             }
             apply(data, at: time)
         } catch {
@@ -74,15 +74,13 @@ final class SessionViewModel: ObservableObject {
             guard !data.drinks.contains(where: { $0.id == drink.id }),
                   !data.sessions.contains(where: { $0.drinks.contains(where: { $0.id == drink.id }) }) else { return }
             if let end = Self.expiration(of: data, at: time) {
-                Self.archive(&data, at: end)
+                Self.archive(&data, at: end, atEstimatedZero: true)
             } else if let last = data.drinks.map(\.timestamp).max(),
                       drink.timestamp.timeIntervalSince(last) >= Self.idleGap,
                       data.profile?.bacSettings == nil || !data.drinks.contains(where: { $0.alcoholGrams > 0 }) {
                 Self.archive(&data, at: last)
             }
-            if data.activeSessionID == nil { data.activeSessionID = UUID() }
-            data.drinks.append(drink)
-            data.drinks.sort { $0.timestamp < $1.timestamp }
+            Self.insert(drink, into: &data, at: time)
         }
     }
 
@@ -90,15 +88,21 @@ final class SessionViewModel: ObservableObject {
     func updateDrink(_ drink: Drink, at time: Date = Date()) -> Bool {
         guard drink.isValid, drink.timestamp <= time else { return false }
         return mutate(at: time) { data in
-            guard let index = data.drinks.firstIndex(where: { $0.id == drink.id }) else { return }
-            data.drinks[index] = drink
-            data.drinks.sort { $0.timestamp < $1.timestamp }
+            guard let index = data.drinks.firstIndex(where: { $0.id == drink.id }) else {
+                throw PersistenceError.drinkNoLongerActive
+            }
+            data.drinks.remove(at: index)
+            Self.insert(drink, into: &data, at: time)
         }
     }
 
-    func deleteDrink(id: UUID, at time: Date = Date()) {
-        _ = mutate(at: time) { data in
-            data.drinks.removeAll { $0.id == id }
+    @discardableResult
+    func deleteDrink(id: UUID, at time: Date = Date()) -> Bool {
+        mutate(at: time) { data in
+            guard let index = data.drinks.firstIndex(where: { $0.id == id }) else {
+                throw PersistenceError.drinkNoLongerActive
+            }
+            data.drinks.remove(at: index)
             if data.drinks.isEmpty { data.activeSessionID = nil }
         }
     }
@@ -115,16 +119,45 @@ final class SessionViewModel: ObservableObject {
         _ = mutate(at: evaluationTime) { $0.sessions.removeAll { $0.id == id } }
     }
 
+    private static func insert(_ drink: Drink, into data: inout StoredAppData, at time: Date) {
+        var intake = [drink]
+        var restoredID: UUID?
+        if drink.alcoholGrams > 0, let settings = data.profile?.bacSettings {
+            // Each overlap can move estimated zero past the start of another saved session.
+            let candidates = data.sessions.filter { $0.archivedAtEstimatedZero && $0.endTime > drink.timestamp }
+                .sorted { $0.startTime < $1.startTime }
+            for session in candidates {
+                guard let end = settings.estimate(drinks: intake, at: time)?.soberTime,
+                      session.startTime < end else { break }
+                if restoredID == nil { restoredID = session.id }
+                intake.append(contentsOf: session.drinks)
+                data.sessions.removeAll { $0.id == session.id }
+            }
+            // A correction to an older session can still end before the current log.
+            if let restoredID, let firstActive = data.drinks.first?.timestamp,
+               let end = settings.estimate(drinks: intake, at: time)?.soberTime, end <= firstActive,
+               let first = intake.map(\.timestamp).min(), let last = intake.map(\.timestamp).max() {
+                data.sessions.insert(DrinkingSession(id: restoredID, startTime: first, endTime: max(end, last),
+                                                     drinks: intake, archivedAtEstimatedZero: true), at: 0)
+                return
+            }
+        }
+        data.activeSessionID = data.activeSessionID ?? restoredID ?? UUID()
+        data.drinks.append(contentsOf: intake)
+        data.drinks.sort { $0.timestamp < $1.timestamp }
+    }
+
     private static func expiration(of data: StoredAppData, at time: Date) -> Date? {
         guard let reading = data.profile?.bacSettings?.estimate(drinks: data.drinks, at: time),
               reading.soberTime <= time, data.drinks.allSatisfy({ $0.timestamp <= time }) else { return nil }
         return reading.soberTime
     }
 
-    private static func archive(_ data: inout StoredAppData, at time: Date) {
+    private static func archive(_ data: inout StoredAppData, at time: Date, atEstimatedZero: Bool = false) {
         guard let id = data.activeSessionID, let first = data.drinks.map(\.timestamp).min(),
               let last = data.drinks.map(\.timestamp).max() else { return }
-        let session = DrinkingSession(id: id, startTime: first, endTime: max(time, last), drinks: data.drinks)
+        let session = DrinkingSession(id: id, startTime: first, endTime: max(time, last), drinks: data.drinks,
+                                      archivedAtEstimatedZero: atEstimatedZero)
         data.sessions.insert(session, at: 0)
         data.drinks = []
         data.activeSessionID = nil
@@ -135,7 +168,9 @@ final class SessionViewModel: ObservableObject {
             let oldCount = drinks.count
             let saved = try persistence.update { data in
                 try mutation(&data)
-                if let end = Self.expiration(of: data, at: time) { Self.archive(&data, at: end) }
+                if let end = Self.expiration(of: data, at: time) {
+                    Self.archive(&data, at: end, atEstimatedZero: true)
+                }
             }
             apply(saved, at: time)
             if drinks.count < oldCount { hydrationNudgeDismissedAtCount = min(hydrationNudgeDismissedAtCount, drinks.count) }

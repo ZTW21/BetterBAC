@@ -53,9 +53,6 @@ struct AddDrinkView: View {
                         .font(.caption).foregroundStyle(.secondary)
                 }
                 Section { Button("Use Common Values", action: useDefaults) }
-                if let error = viewModel.storageError {
-                    Section { Text(error).foregroundStyle(AppTheme.destructive) }
-                }
                 Section {
                     if !isValidInput {
                         Text("Enter an amount greater than zero, an ABV from 0–100%, and a time that is not in the future.")
@@ -68,6 +65,12 @@ struct AddDrinkView: View {
             }
             .readableForm()
             .scrollDismissesKeyboard(.interactively)
+            .safeAreaInset(edge: .top) {
+                if let error = viewModel.storageError {
+                    Text(error).foregroundStyle(AppTheme.destructive).padding()
+                        .frame(maxWidth: .infinity).background(.regularMaterial)
+                }
+            }
             .navigationTitle(existingDrink == nil ? "Add Drink" : "Edit Drink")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -79,10 +82,7 @@ struct AddDrinkView: View {
             }
             .confirmationDialog("Delete This Drink?", isPresented: $showingDeleteConfirmation, titleVisibility: .visible) {
                 Button("Delete Drink", role: .destructive) {
-                    if let drink = existingDrink {
-                        viewModel.deleteDrink(id: drink.id)
-                        if viewModel.storageError == nil { dismiss() }
-                    }
+                    if let drink = existingDrink, viewModel.deleteDrink(id: drink.id) { dismiss() }
                 }
             }
         }
