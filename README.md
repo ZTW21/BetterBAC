@@ -12,6 +12,12 @@ Open BetterBAC.xcodeproj to build the iOS app (deployment target iOS 17.6). The 
 
 Run core regression tests with `swift test --scratch-path /tmp/PourtimeCoreTests`. These compile the same calculation, persistence, and session-management sources as the iOS app; they use isolated UserDefaults suites.
 
+## Barcode logging
+
+In Add Drink, choose Scan Barcode and point the camera at one UPC-A, EAN-8, or EAN-13 label. You can also type the digits. For a new code, check the type, enter the amount you drank and the label ABV, then save. Repeat scans immediately log the most recent matching serving from your active or saved sessions. Tap the entry to correct it. Deleting every matching entry removes the association.
+
+Pour Time reads barcodes on device and stores the code with the drink. It does not save camera images or contact a product database.
+
 ## Session Live Activity
 
 On iPhone, the first logged drink starts a Live Activity when iOS allows it. Count includes every entry, including 0% drinks. Set or remove a personal pace target under Profile → Settings. The target stays on this device.

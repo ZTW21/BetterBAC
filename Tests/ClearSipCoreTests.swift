@@ -80,6 +80,116 @@ final class ClearSipCoreTests: XCTestCase {
         XCTAssertEqual(DrinkInputParser.number("1,5", locale: Locale(identifier: "fr_FR")), 1.5)
     }
 
+    func testDrinkBarcodeChecksDigitsAndNormalizesUPCA() throws {
+        let upc = try XCTUnwrap(DrinkBarcode(rawValue: "036000291452"))
+        XCTAssertEqual(upc.rawValue, "0036000291452")
+        XCTAssertEqual(DrinkBarcode(rawValue: "0036000291452"), upc)
+        XCTAssertNotNil(DrinkBarcode(rawValue: "96385074"))
+        XCTAssertNotNil(DrinkBarcode(rawValue: "4006381333931"))
+        for invalid in ["", "00000000", "96385075", "036000291453", "4006381333932", "03600029145X",
+                        "００３６０００２９１４５２", "36000291452", " 036000291452"] {
+            XCTAssertNil(DrinkBarcode(rawValue: invalid), invalid)
+        }
+    }
+
+    func testTypeChangesPreserveServingInputWithBarcode() throws {
+        let code = try XCTUnwrap(DrinkBarcode(rawValue: "036000291452"))
+        for (amount, abv) in [("11.2", "6.25"), ("11.2", "0"), ("", ""), ("11.2", ""), ("", "6.25")] {
+            var input = DrinkServingInput(amountText: amount, abvText: abv)
+            for type in DrinkType.allCases {
+                input.typeChanged(to: type, barcode: code)
+                XCTAssertEqual(input.amountText, amount)
+                XCTAssertEqual(input.abvText, abv)
+            }
+        }
+    }
+
+    func testTypeChangesWithoutBarcodeAndExplicitDefaultsUseCommonValues() throws {
+        var input = DrinkServingInput(amountText: "11.2", abvText: "6.25")
+        input.typeChanged(to: .wine, barcode: nil)
+        XCTAssertEqual(input.amountText, DrinkInputParser.text(DrinkType.wine.defaultAmount))
+        XCTAssertEqual(input.abvText, DrinkInputParser.text(DrinkType.wine.defaultABV))
+
+        let code = try XCTUnwrap(DrinkBarcode(rawValue: "036000291452"))
+        input = DrinkServingInput(amountText: "", abvText: "")
+        input.typeChanged(to: .liquor, barcode: code)
+        input.useDefaults(for: .liquor)
+        XCTAssertEqual(input.amountText, DrinkInputParser.text(DrinkType.liquor.defaultAmount))
+        XCTAssertEqual(input.abvText, DrinkInputParser.text(DrinkType.liquor.defaultABV))
+    }
+
+    @MainActor func testNewBarcodeRequiresDetailsThenRescanLogsOneServingAfterRelaunch() async throws {
+        let (store, defaults, suite) = isolatedStore()
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let code = try XCTUnwrap(DrinkBarcode(rawValue: "036000291452"))
+        let model = SessionViewModel(persistence: store, at: now)
+        XCTAssertEqual(model.logScannedDrink(code, at: now), .needsDetails)
+        XCTAssertNil(try store.loadData().activeSessionID)
+
+        let entry = Drink(timestamp: now, type: .other, amountOz: 11.2, abvPercent: 0, barcode: code)
+        XCTAssertTrue(model.addDrink(entry, at: now))
+        model.endSession(at: now)
+        let later = now.addingTimeInterval(60)
+        var activity: SessionActivity?
+        let reopened = SessionViewModel(persistence: store, at: later) { activity = $0 }
+        let other = try XCTUnwrap(DrinkBarcode(rawValue: "4006381333931"))
+        XCTAssertEqual(reopened.logScannedDrink(other, at: later), .needsDetails)
+        XCTAssertTrue(reopened.drinks.isEmpty)
+        let scanned = try XCTUnwrap(DrinkBarcode(rawValue: "0036000291452"))
+        XCTAssertEqual(reopened.logScannedDrink(scanned, at: later), .logged)
+        let logged = try XCTUnwrap(reopened.drinks.first)
+        XCTAssertNotEqual(logged.id, entry.id)
+        XCTAssertEqual(logged.timestamp, later)
+        XCTAssertEqual(logged.type, entry.type)
+        XCTAssertEqual(logged.amountOz, entry.amountOz)
+        XCTAssertEqual(logged.abvPercent, 0)
+        XCTAssertEqual(logged.barcode, code)
+        XCTAssertEqual(try store.loadData().drinks, [logged])
+        XCTAssertEqual(reopened.metrics.standardDrinks, 0)
+        XCTAssertEqual(activity?.state.drinkCount, 1)
+        XCTAssertEqual(activity?.addedDrink, true)
+    }
+
+    @MainActor func testScanUsesLatestCorrectionAndRespectsTimeAndDeletion() async throws {
+        let (store, defaults, suite) = isolatedStore()
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let model = SessionViewModel(persistence: store, at: now)
+        let code = try XCTUnwrap(DrinkBarcode(rawValue: "96385074"))
+        var entry = Drink(timestamp: now, type: .beer, amountOz: 12, abvPercent: 5, barcode: code)
+        XCTAssertTrue(model.addDrink(entry, at: now))
+        let later = now.addingTimeInterval(600)
+        XCTAssertEqual(model.logScannedDrink(code, consumedAt: later, at: now), .failed)
+        XCTAssertEqual(model.drinks, [entry])
+        XCTAssertEqual(model.logScannedDrink(code, at: later), .logged)
+        entry = try XCTUnwrap(model.drinks.last)
+        entry.amountOz = 16
+        entry.abvPercent = 6.25
+        XCTAssertTrue(model.updateDrink(entry, at: later))
+        let backdated = now.addingTimeInterval(300)
+        XCTAssertEqual(model.logScannedDrink(code, consumedAt: backdated, at: later), .logged)
+        XCTAssertEqual(model.drinks.map(\.timestamp), [now, backdated, later])
+        XCTAssertEqual(model.drinks.map(\.amountOz), [12, 16, 16])
+        XCTAssertEqual(model.drinks.map(\.abvPercent), [5, 6.25, 6.25])
+        model.clearAllDrinks(at: later)
+        XCTAssertEqual(model.logScannedDrink(code, at: later), .needsDetails)
+        XCTAssertTrue(model.drinks.isEmpty)
+    }
+
+    @MainActor func testFailedBarcodeSaveLeavesLogIntact() async throws {
+        let (store, defaults, suite) = isolatedStore()
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let model = SessionViewModel(persistence: store, at: now)
+        let code = try XCTUnwrap(DrinkBarcode(rawValue: "4006381333931"))
+        let entry = Drink(timestamp: now, type: .wine, amountOz: 5, abvPercent: 12, barcode: code)
+        XCTAssertTrue(model.addDrink(entry, at: now))
+        let broken = Data("broken".utf8)
+        defaults.set(broken, forKey: PersistenceManager.storageKey)
+        XCTAssertEqual(model.logScannedDrink(code, at: now), .failed)
+        XCTAssertNotNil(model.storageError)
+        XCTAssertEqual(model.drinks, [entry])
+        XCTAssertEqual(defaults.data(forKey: PersistenceManager.storageKey), broken)
+    }
+
     func testTimelineIncludesLateDrinksAfterZeroAndExactJumps() {
         let first = drink(now.addingTimeInterval(-7200), abv: 0)
         let second = drink(now.addingTimeInterval(-63))
