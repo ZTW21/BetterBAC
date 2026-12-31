@@ -33,6 +33,14 @@ Before release, associate the app ID with `iCloud.com.ZackWilson.BetterBAC` and 
 
 For device verification, use two signed devices with the same test Apple Account. Migrate an existing log, interrupt a large upload, then relaunch. Compare active drinks, named sessions, charts, photo and target on a fresh install. Edit offline on both devices, reconnect, and check for duplicates and orphaned drinks after deletion. Verify sign-out, Drive disabled, account changes, retry, toggling and explicit removal with disposable data. Foreground pulls run on activation and every minute. Background App Refresh timing is up to iOS.
 
+## Release Pour Time to TestFlight
+
+After the release checks above, open **Actions → Release Pour Time to TestFlight → Run workflow**, select the reviewed branch and confirm. Only a manual run uploads a build. Check **App Store Connect → TestFlight** for processing and tester availability.
+
+The workflow needs three repository Actions secrets. Set `ASC_API_KEY_P8` to the complete multiline PEM from the .p8 file, `ASC_KEY_ID` to its key ID and `ASC_ISSUER_ID` to the team issuer ID. The key needs access to automatic signing and App Store Connect uploads for the project’s team.
+
+Xcode exports with production CloudKit and uses build 13 plus the workflow run number for both the app and Live Activity. Start a new run for a new build number. Re-running an attempt reuses the same number.
+
 ## Barcode logging
 
 In Add Drink, choose Scan Barcode and point the camera at one UPC-A, EAN-8, or EAN-13 label. You can also type the digits. For a new code, check the type, enter the amount you drank and the label ABV, then save. Repeat scans immediately log the most recent matching serving from your active or saved sessions. Tap the entry to correct it. Deleting every matching entry removes the association.

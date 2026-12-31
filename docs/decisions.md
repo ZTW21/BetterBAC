@@ -3,3 +3,4 @@ Moved Pour Time’s SwiftPM tests and iPhone simulator build to GitHub’s stand
 Added a local Live Activity and optional pace target so open Pour Time sessions show drink count, elapsed time and average pace on the Lock Screen and Dynamic Island, with stale readings marked when iOS delays refresh.
 Added on-device barcode scanning to Pour Time so repeat scans log the latest matching serving from local drink history without guessing quantities or sending codes to a product service.
 Pour Time uses account-bound private CloudKit sync with per-record revisions, derived session views and verified zone removal so offline edits survive migration and recovery without silently restoring a removed journal.
+Added a manual TestFlight workflow with App Store Connect API signing, per-run build numbers, production CloudKit and an encryption exemption declaration so Pour Time can reach testers without manual archive or compliance steps.
