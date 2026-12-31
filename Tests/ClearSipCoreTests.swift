@@ -170,7 +170,7 @@ final class ClearSipCoreTests: XCTestCase {
         XCTAssertEqual(model.drinks.map(\.timestamp), [now, backdated, later])
         XCTAssertEqual(model.drinks.map(\.amountOz), [12, 16, 16])
         XCTAssertEqual(model.drinks.map(\.abvPercent), [5, 6.25, 6.25])
-        model.clearAllDrinks(at: later)
+        model.clearAllDrinks(sessionID: try XCTUnwrap(model.activeSessionID), at: later)
         XCTAssertEqual(model.logScannedDrink(code, at: later), .needsDetails)
         XCTAssertTrue(model.drinks.isEmpty)
     }
