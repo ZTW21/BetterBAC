@@ -4,6 +4,7 @@ struct SessionRowView: View {
     let session: DrinkingSession
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
+            if let name = session.name { Text(name).font(.headline) }
             ViewThatFits(in: .horizontal) {
                 HStack {
                     Text(session.startTime, format: .dateTime.month().day().year()).font(.subheadline.bold())

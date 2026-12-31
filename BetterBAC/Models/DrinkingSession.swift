@@ -2,6 +2,7 @@ import Foundation
 
 struct DrinkingSession: Identifiable, Codable, Hashable {
     let id: UUID
+    var name: String?
     let startTime: Date
     let endTime: Date
     let drinks: [Drink]
@@ -10,15 +11,16 @@ struct DrinkingSession: Identifiable, Codable, Hashable {
     var totalDrinks: Int { drinks.count }
     var metrics: SessionMetrics { SessionMetricsCalculator.metrics(drinks: drinks, at: endTime) }
 
-    init(id: UUID = UUID(), startTime: Date, endTime: Date, drinks: [Drink]) {
+    init(id: UUID = UUID(), name: String? = nil, startTime: Date, endTime: Date, drinks: [Drink]) {
         self.id = id
+        self.name = name
         self.startTime = startTime
         self.endTime = endTime
         self.drinks = drinks.sorted { $0.timestamp < $1.timestamp }
     }
 
     private enum CodingKeys: String, CodingKey {
-        case id, startTime, endTime, drinks
+        case id, name, startTime, endTime, drinks
         // Legacy migration marker only; the value is never read or written.
         case peakBAC
     }
@@ -26,6 +28,7 @@ struct DrinkingSession: Identifiable, Codable, Hashable {
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         id = try container.decode(UUID.self, forKey: .id)
+        name = try container.decodeIfPresent(String.self, forKey: .name)
         drinks = try container.decode([Drink].self, forKey: .drinks).sorted { $0.timestamp < $1.timestamp }
         startTime = try container.decode(Date.self, forKey: .startTime)
         let storedEnd = try container.decode(Date.self, forKey: .endTime)
@@ -35,6 +38,7 @@ struct DrinkingSession: Identifiable, Codable, Hashable {
     func encode(to encoder: Encoder) throws {
         var container = encoder.container(keyedBy: CodingKeys.self)
         try container.encode(id, forKey: .id)
+        try container.encodeIfPresent(name, forKey: .name)
         try container.encode(startTime, forKey: .startTime)
         try container.encode(endTime, forKey: .endTime)
         try container.encode(drinks, forKey: .drinks)

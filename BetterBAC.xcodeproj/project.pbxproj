@@ -7,6 +7,9 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		C60000000000000000000003 /* JournalSyncController.swift in Sources */ = {isa = PBXBuildFile; fileRef = C60000000000000000000013 /* JournalSyncController.swift */; };
+		C60000000000000000000002 /* JournalSync.swift in Sources */ = {isa = PBXBuildFile; fileRef = C60000000000000000000012 /* JournalSync.swift */; };
+		C60000000000000000000001 /* CloudKitJournal.swift in Sources */ = {isa = PBXBuildFile; fileRef = C60000000000000000000011 /* CloudKitJournal.swift */; };
 		A50000000000000000000001 /* SessionActivity.swift in Sources */ = {isa = PBXBuildFile; fileRef = A50000000000000000000011 /* SessionActivity.swift */; };
 		A50000000000000000000002 /* SessionActivityManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = A50000000000000000000012 /* SessionActivityManager.swift */; };
 		A50000000000000000000003 /* SessionLiveActivity.swift in Sources */ = {isa = PBXBuildFile; fileRef = A50000000000000000000013 /* SessionLiveActivity.swift */; };
@@ -95,6 +98,10 @@
 /* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
+		C60000000000000000000014 /* BetterBAC.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = BetterBAC.entitlements; sourceTree = "<group>"; };
+		C60000000000000000000013 /* JournalSyncController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = JournalSyncController.swift; sourceTree = "<group>"; };
+		C60000000000000000000012 /* JournalSync.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = JournalSync.swift; sourceTree = "<group>"; };
+		C60000000000000000000011 /* CloudKitJournal.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CloudKitJournal.swift; sourceTree = "<group>"; };
 		A50000000000000000000011 /* SessionActivity.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SessionActivity.swift; sourceTree = "<group>"; };
 		A50000000000000000000012 /* SessionActivityManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SessionActivityManager.swift; sourceTree = "<group>"; };
 		A50000000000000000000013 /* SessionLiveActivity.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SessionLiveActivity.swift; sourceTree = "<group>"; };
@@ -190,6 +197,7 @@
 		145001242EB7CF1000D32834 /* Managers */ = {
 			isa = PBXGroup;
 			children = (
+				C60000000000000000000011 /* CloudKitJournal.swift */,
 				9AE8E8505F525C79597499B9 /* AdConsentManager.swift */,
 				A50000000000000000000012 /* SessionActivityManager.swift */,
 				145001702EBD977700D32834 /* PurchaseManager.swift */,
@@ -201,6 +209,7 @@
 		1450012A2EB7CF1D00D32834 /* Models */ = {
 			isa = PBXGroup;
 			children = (
+				C60000000000000000000012 /* JournalSync.swift */,
 				A14F84FD9D2F954E90324762 /* PersistenceError.swift */,
 				3E2FFEE8583D9AEEDB63621A /* StoredAppData.swift */,
 				9DA071E078C949D5C7D03249 /* PacePoint.swift */,
@@ -217,6 +226,7 @@
 		145001322EB7CF2E00D32834 /* Utilities */ = {
 			isa = PBXGroup;
 			children = (
+				C60000000000000000000013 /* JournalSyncController.swift */,
 				397C1C4AE47448ED0E4D8CFE /* AppLayout.swift */,
 				145001302EB7CF2E00D32834 /* SessionMetricsCalculator.swift */,
 				145001312EB7CF2E00D32834 /* PersistenceManager.swift */,
@@ -299,6 +309,7 @@
 			isa = PBXGroup;
 			children = (
 				0757413A6C39C9D4D300FC5A /* PrivacyInfo.xcprivacy */,
+				C60000000000000000000014 /* BetterBAC.entitlements */,
 				145001662EBC46F200D32834 /* Info.plist */,
 				145001402EB7CF5300D32834 /* Views */,
 				145001372EB7CF3D00D32834 /* ViewModels */,
@@ -375,6 +386,9 @@
 				TargetAttributes = {
 					14DB30A72C0FD1890050A6A9 = {
 						CreatedOnToolsVersion = 15.4;
+						SystemCapabilities = {
+							com.apple.iCloud = {enabled = 1;};
+						};
 					};
 				};
 			};
@@ -441,6 +455,9 @@
 				63BAED642E631E4E15BDC1CB /* SessionMetrics.swift in Sources */,
 				A50000000000000000000001 /* SessionActivity.swift in Sources */,
 				A50000000000000000000002 /* SessionActivityManager.swift in Sources */,
+				C60000000000000000000003 /* JournalSyncController.swift in Sources */,
+				C60000000000000000000002 /* JournalSync.swift in Sources */,
+				C60000000000000000000001 /* CloudKitJournal.swift in Sources */,
 				145001332EB7CF2E00D32834 /* SessionMetricsCalculator.swift in Sources */,
 				145001342EB7CF2E00D32834 /* PersistenceManager.swift in Sources */,
 				145001502EB8467C00D32834 /* SessionDetailView.swift in Sources */,
@@ -622,6 +639,7 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = BACApp4;
+				CODE_SIGN_ENTITLEMENTS = BetterBAC/BetterBAC.entitlements;
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				ASSETCATALOG_COMPILER_INCLUDE_ALL_APPICON_ASSETS = YES;
 				CODE_SIGN_STYLE = Automatic;
@@ -658,6 +676,7 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = BACApp4;
+				CODE_SIGN_ENTITLEMENTS = BetterBAC/BetterBAC.entitlements;
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				ASSETCATALOG_COMPILER_INCLUDE_ALL_APPICON_ASSETS = YES;
 				CODE_SIGN_STYLE = Automatic;

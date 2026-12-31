@@ -8,10 +8,13 @@ struct SessionDetailView: View {
     @Environment(\.horizontalSizeClass) private var sizeClass
     @Environment(\.dynamicTypeSize) private var typeSize
     @State private var showingDeleteConfirmation = false
+    @State private var showingRename = false
+    @State private var name = ""
     @State private var consideredInterstitial = false
     @State private var scrollAnchor: String?
 
     var body: some View {
+        let session = viewModel.sessions.first { $0.id == self.session.id } ?? self.session
         ScrollView {
             AdaptiveColumnsLayout(expanded: AppLayout(sizeClass: sizeClass, typeSize: typeSize).usesColumns, layoutDirection: layoutDirection) {
                 VStack(spacing: AppLayout.sectionSpacing) {
@@ -40,8 +43,22 @@ struct SessionDetailView: View {
             .frame(maxWidth: .infinity)
         }
         .scrollPosition(id: $scrollAnchor, anchor: .top)
-        .navigationTitle("Session Details").navigationBarTitleDisplayMode(.inline)
+        .navigationTitle(session.name ?? "Session Details").navigationBarTitleDisplayMode(.inline)
+        .onChange(of: viewModel.sessions.contains { $0.id == session.id }) { _, exists in
+            if !exists { dismiss() }
+        }
         .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                Button("Rename Session", systemImage: "pencil") {
+                    name = session.name ?? ""
+                    showingRename = true
+                }
+                .alert("Rename Session", isPresented: $showingRename) {
+                    TextField("Session name", text: $name)
+                    Button("Save") { viewModel.renameSession(id: session.id, name: name) }
+                    Button("Cancel", role: .cancel) {}
+                }
+            }
             ToolbarItem(placement: .topBarTrailing) {
                 Button("Delete", systemImage: "trash", role: .destructive) { showingDeleteConfirmation = true }
                     .confirmationDialog("Delete Session?", isPresented: $showingDeleteConfirmation, titleVisibility: .visible) {
@@ -62,6 +79,5 @@ struct SessionDetailView: View {
 
     private func deleteSession() {
         viewModel.deleteSession(id: session.id)
-        if viewModel.storageError == nil { dismiss() }
     }
 }

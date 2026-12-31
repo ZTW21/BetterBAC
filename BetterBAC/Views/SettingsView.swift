@@ -3,6 +3,7 @@ import SwiftUI
 struct SettingsView: View {
     @ObservedObject var viewModel: ProfileViewModel
     @ObservedObject var sessionViewModel: SessionViewModel
+    var sync: JournalSyncController?
     @ObservedObject private var purchaseManager = PurchaseManager.shared
     @ObservedObject private var adConsent = AdConsentManager.shared
     @State private var name = ""
@@ -15,6 +16,7 @@ struct SettingsView: View {
 
     var body: some View {
         Form {
+            if let sync { CloudSettingsSection(sync: sync) }
             Section("Optional profile") {
                 TextField("Name", text: $name).textContentType(.name)
                 Button("Save Profile") { showingSaveConfirmation = viewModel.saveProfile(name: name) }
@@ -27,7 +29,7 @@ struct SettingsView: View {
             paceTargetSection
             Section("About your log") {
                 Button("How pace works") { showingMetricHelp = true }
-                Text("Drink logs, your optional name, and your profile photo are stored locally. Pourtime does not send these records to the advertising SDK.")
+                Text("Pour Time keeps a copy of your journal on this device. It never sends your journal or profile to the advertising SDK.")
                 Text("Advertising may collect device identifiers, approximate location derived from your IP address, ad interactions, and diagnostics. Tracking permission is optional.")
                 Link("Privacy Policy", destination: URL(string: "https://pourtime-privacy.wilsocs.chatgpt.site")!)
             }
@@ -75,6 +77,14 @@ struct SettingsView: View {
             name = viewModel.profile?.name ?? ""
             if let target = sessionViewModel.paceTarget { targetText = DrinkInputParser.text(target) }
         }
+        .onChange(of: viewModel.profile?.name) { previous, current in
+            if name == (previous ?? "") { name = current ?? "" }
+        }
+        .onChange(of: sessionViewModel.paceTarget) { previous, current in
+            if targetText == (previous.map { DrinkInputParser.text($0) } ?? "") {
+                targetText = current.map { DrinkInputParser.text($0) } ?? ""
+            }
+        }
         .sheet(isPresented: $showingMetricHelp) { MetricHelpView() }
         .alert("Profile Saved", isPresented: $showingSaveConfirmation) { }
         .alert("Ads Removed", isPresented: $showingPurchaseSuccess) { } message: { Text("Thank you for your support!") }
@@ -110,5 +120,30 @@ struct SettingsView: View {
             }
         }
         .disabled(sessionViewModel.storageError != nil)
+    }
+}
+
+private struct CloudSettingsSection: View {
+    @ObservedObject var sync: JournalSyncController
+    @State private var confirmingRemoval = false
+
+    var body: some View {
+        Section {
+            Toggle("Sync with iCloud", isOn: Binding(get: { sync.enabled }, set: sync.setEnabled))
+            Text(sync.status).foregroundStyle(.secondary)
+            LabeledContent("Last sync", value: sync.diagnostics.lastSync?.formatted(date: .abbreviated, time: .shortened) ?? "Never")
+            if sync.enabled && sync.needsAttention { Button("Retry Sync", action: sync.retryNow) }
+            Button("Remove data from iCloud for this app", role: .destructive) { confirmingRemoval = true }
+                .confirmationDialog("Remove your Pour Time journal from iCloud?", isPresented: $confirmingRemoval, titleVisibility: .visible) {
+                    Button("Remove from iCloud", role: .destructive, action: sync.removeFromCloud)
+                } message: {
+                    Text("This turns off sync and deletes your journal, settings and profile from iCloud. Local copies stay on your devices. Turning sync back on can upload them again.")
+                }
+        } header: {
+            Text("iCloud")
+        } footer: {
+            Text("Sync keeps your logs, history, pace target, and optional name and photo in your private iCloud account. Turning it off leaves existing data in iCloud.")
+        }
+        .disabled(sync.removing)
     }
 }

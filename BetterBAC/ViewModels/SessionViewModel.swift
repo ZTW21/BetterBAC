@@ -20,7 +20,6 @@ final class SessionViewModel: ObservableObject {
          onActivityChange: @escaping @MainActor (SessionActivity?) -> Void = { _ in }) {
         self.persistence = persistence
         self.onActivityChange = onActivityChange
-        paceTarget = persistence.paceTarget
         evaluationTime = time
         reload(at: time)
     }
@@ -50,9 +49,7 @@ final class SessionViewModel: ObservableObject {
     func setPaceTarget(_ target: Double?, at time: Date = Date()) {
         guard storageError == nil else { return }
         if let target, !target.isFinite || target < 0 { return }
-        persistence.paceTarget = target
-        paceTarget = target
-        refresh(at: time)
+        _ = mutate(at: time) { $0.paceTarget = target }
     }
 
     func dismissHydrationNudge() { hydrationNudgeDismissedAtCount = drinks.count }
@@ -101,6 +98,14 @@ final class SessionViewModel: ObservableObject {
         _ = mutate(at: evaluationTime) { $0.sessions.removeAll { $0.id == id } }
     }
 
+    func renameSession(id: UUID, name: String) {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        _ = mutate(at: Date()) { data in
+            guard let index = data.sessions.firstIndex(where: { $0.id == id }) else { return }
+            data.sessions[index].name = trimmed.isEmpty ? nil : trimmed
+        }
+    }
+
     private static func archive(_ data: inout StoredAppData, at time: Date) {
         guard let id = data.activeSessionID, let first = data.drinks.map(\.timestamp).min(),
               let last = data.drinks.map(\.timestamp).max() else { return }
@@ -133,6 +138,7 @@ final class SessionViewModel: ObservableObject {
     private func apply(_ data: StoredAppData, at time: Date, addedDrink: Bool = false) {
         if activeSessionID != data.activeSessionID { hydrationNudgeDismissedAtCount = 0 }
         activeSessionID = data.activeSessionID
+        paceTarget = data.paceTarget
         drinks = data.drinks
         sessions = data.sessions.sorted { $0.startTime > $1.startTime }
         storageError = nil

@@ -13,6 +13,8 @@ final class SessionActivityManager {
     private var current: LiveActivity?
     private var observation: Task<Void, Never>?
     private var pending: Task<Void, Never>?
+    private var paceRefresh: Date?
+    private var journalRefresh: Date?
 
     func sync(_ session: SessionActivity?) {
         // Finish any in-flight update or dismissal before reconciling a later edit.
@@ -24,13 +26,14 @@ final class SessionActivityManager {
     }
 
     func refreshInBackground() async {
+        paceRefresh = nil
         guard !Task.isCancelled, !LiveActivity.activities.isEmpty else { return }
         // Re-read the saved log so a delayed task cannot restore an old session.
         do {
             guard let data = try store.loadExistingData() else { return }
             let now = Date()
             let metrics = SessionMetricsCalculator.metrics(drinks: data.drinks, at: now)
-            sync(SessionActivity(sessionID: data.activeSessionID, metrics: metrics, paceTarget: store.paceTarget, at: now))
+            sync(SessionActivity(sessionID: data.activeSessionID, metrics: metrics, paceTarget: data.paceTarget, at: now))
             await pending?.value
         } catch {
             logger.error("Unable to load session for background refresh")
@@ -38,7 +41,20 @@ final class SessionActivityManager {
     }
 
     private func scheduleRefresh(at date: Date?) {
-        guard let date, UIApplication.shared.applicationState == .background else {
+        paceRefresh = UIApplication.shared.applicationState == .background ? date : nil
+        scheduleNextRefresh()
+    }
+
+    func scheduleJournalRefresh(enabled: Bool) {
+        if UIApplication.shared.applicationState == .active { paceRefresh = nil }
+        journalRefresh = enabled ? Date().addingTimeInterval(15 * 60) : nil
+        scheduleNextRefresh()
+    }
+
+    // iOS allows one pending app refresh request. Preserve the earlier deadline
+    // when a Live Activity update and a journal sync both need background time.
+    private func scheduleNextRefresh() {
+        guard let date = [paceRefresh, journalRefresh].compactMap({ $0 }).min() else {
             BGTaskScheduler.shared.cancel(taskRequestWithIdentifier: Self.refreshID)
             return
         }
@@ -48,7 +64,7 @@ final class SessionActivityManager {
         do {
             try BGTaskScheduler.shared.submit(request)
         } catch {
-            logger.info("Background pace refresh unavailable")
+            logger.info("Background app refresh unavailable")
         }
     }
 
