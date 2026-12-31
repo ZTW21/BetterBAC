@@ -124,13 +124,25 @@ struct SettingsView: View {
 private struct CloudSettingsSection: View {
     @ObservedObject var sync: JournalSyncController
     @State private var confirmingRemoval = false
+    @State private var confirmingIdentity: Data?
 
     var body: some View {
         Section {
             Toggle("Sync with iCloud", isOn: Binding(get: { sync.enabled }, set: sync.setEnabled))
             Text(sync.status).foregroundStyle(.secondary)
             LabeledContent("Last sync", value: sync.diagnostics.lastSync?.formatted(date: .abbreviated, time: .shortened) ?? "Never")
-            if sync.enabled && sync.needsAttention { Button("Retry Sync", action: sync.retryNow) }
+            if sync.enabled, let identity = sync.identityToConfirm {
+                Button("Confirm iCloud Account") { confirmingIdentity = identity }
+                    .confirmationDialog("Sync this journal with the current iCloud account?",
+                        isPresented: Binding(get: { confirmingIdentity != nil }, set: { if !$0 { confirmingIdentity = nil } }),
+                        titleVisibility: .visible, presenting: confirmingIdentity) { observed in
+                        Button("Sync with This Account") { sync.confirmIdentity(observed) }
+                    } message: { _ in
+                        Text("The iCloud account on this device changed. Sync can upload your local logs, history, pace target and optional profile to the current account.")
+                    }
+            } else if sync.enabled && sync.needsAttention {
+                Button("Retry Sync", action: sync.retryNow)
+            }
             Button("Remove data from iCloud for this app", role: .destructive) { confirmingRemoval = true }
                 .confirmationDialog("Remove your Pour Time journal from iCloud?", isPresented: $confirmingRemoval, titleVisibility: .visible) {
                     Button("Remove from iCloud", role: .destructive, action: sync.removeFromCloud)

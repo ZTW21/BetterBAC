@@ -55,6 +55,22 @@ struct JournalRecord: Codable, Equatable {
     // compete with an explicit session deletion or archive on another device.
     var latestDrink: LatestDrink?
 
+    // A drink tombstone has only its composite key. Read the parent in the
+    // same save so we can retire a stale hint without revising the session.
+    var parentKey: String? {
+        guard key.hasPrefix("drink-"),
+              let id = UUID(uuidString: String(key.dropFirst("drink-".count).prefix(36))) else { return nil }
+        return JournalValue.sessionKey(id)
+    }
+
+    func clearingStaleHint(for changes: [String: JournalRecord]) -> JournalRecord? {
+        guard let latestDrink, let record = changes[latestDrink.key] else { return nil }
+        if case .drink(_, let drink)? = record.value, drink.timestamp == latestDrink.timestamp { return nil }
+        var header = self
+        header.latestDrink = nil
+        return header
+    }
+
     func validate() throws {
         guard revision.deleted == (value == nil), value == nil || value?.key == key,
               revision.time.timeIntervalSinceReferenceDate.isFinite else { throw PersistenceError.invalidRecords }
@@ -68,10 +84,15 @@ struct JournalRecord: Codable, Equatable {
 
 /// A deleted version is retained so offline devices cannot revive old data.
 struct JournalSyncState: Codable, Equatable {
+    var identity: Data?
     var account: String?
+    var removalID: UUID?
     var token: Data?
     var versions: [String: JournalRevision] = [:]
     var incomingLatest: [String: JournalRecord.LatestDrink]?
+    var waitingForHeader: [String: JournalRecord]?
+    var deferredHeaders: [String: JournalValue]?
+    var competingSessions: Set<UUID>?
     var pending: Set<String> = []
     var migrationComplete = false
     var itemsMigrated = 0
@@ -89,6 +110,7 @@ struct JournalSyncState: Codable, Equatable {
             versions[key] = JournalRevision(time: Date(timeIntervalSinceReferenceDate: time),
                                             nonce: UUID(), deleted: new[key] == nil)
             incomingLatest?[key] = nil
+            deferredHeaders?[key] = nil
             pending.insert(key)
         }
     }
@@ -110,7 +132,9 @@ extension StoredAppData {
         }
         for session in sessions {
             let history = JournalValue.History(start: session.startTime, end: session.endTime, name: session.name)
-            add(.session(session.id, history))
+            // Conflict placement is a local view of two still-open headers.
+            // Publishing it as an archive would override the offline owner.
+            add(.session(session.id, sync?.competingSessions?.contains(session.id) == true ? nil : history))
             for drink in session.drinks { add(.drink(session.id, drink)) }
         }
         return result
@@ -119,10 +143,11 @@ extension StoredAppData {
     func nextBatch(limit: Int) throws -> [JournalRecord] {
         guard let sync, !sync.pending.isEmpty else { return [] }
         let values = journalValues
-        var latest: JournalRecord.LatestDrink?
-        if let id = activeSessionID, let last = drinks.max(by: { $0.timestamp < $1.timestamp }) {
-            latest = .init(key: JournalValue.drink(id, last).key, timestamp: last.timestamp)
+        func latestDrink(_ id: UUID, in log: [Drink]) -> JournalRecord.LatestDrink? {
+            guard let last = log.max(by: { $0.timestamp < $1.timestamp }) else { return nil }
+            return .init(key: JournalValue.drink(id, last).key, timestamp: last.timestamp)
         }
+        let latest = activeSessionID.flatMap { latestDrink($0, in: drinks) }
         // Headers precede children. For additions to an already published log
         // there is no new header, so send the newest drink before older entries.
         func priority(_ key: String) -> (Int, String) {
@@ -133,25 +158,46 @@ extension StoredAppData {
         return try keys.prefix(limit).map { key in
             guard let revision = sync.versions[key] else { throw PersistenceError.invalidRecords }
             var record = JournalRecord(key: key, revision: revision, value: values[key])
-            if case .session(_, nil)? = record.value { record.latestDrink = latest }
+            if case .session(let id, nil)? = record.value {
+                record.latestDrink = id == activeSessionID ? latest : sessions.first { $0.id == id }.flatMap {
+                    latestDrink(id, in: $0.drinks)
+                }
+            }
             try record.validate()
             return record
         }
     }
 
-    mutating func merge(_ records: [JournalRecord], token: Data, at date: Date) throws {
+    mutating func merge(_ records: [JournalRecord], token: Data, at date: Date, moreComing: Bool = false) throws {
         guard var state = sync else { throw PersistenceError.invalidRecords }
         state.token = token
-        guard !records.isEmpty else {
+        guard !records.isEmpty || state.waitingForHeader != nil || state.deferredHeaders != nil || !state.pending.isEmpty else {
             sync = state
             return
         }
         var values = journalValues
+        // A child can extend an archived session's displayed bounds before
+        // the next page delivers a newer header or explicit deletion. Delay
+        // generating an edit for those bounds until the entire pull finishes.
+        var changed = state.deferredHeaders != nil
+        if let deferred = state.deferredHeaders {
+            values.merge(deferred) { _, original in original }
+            state.deferredHeaders = nil
+        }
         var incomingLatest = state.incomingLatest ?? [:]
-        var changed = false
-        for record in records {
+        let previousHints = incomingLatest
+        // Zone changes aren't ordered by parent. Checkpoint only the children
+        // still missing a header, then resolve them when that header arrives.
+        var waiting = state.waitingForHeader ?? [:]
+        func apply(_ record: JournalRecord) throws {
             try record.validate()
-            if let local = state.versions[record.key], local > record.revision { continue }
+            if let local = state.versions[record.key], local > record.revision { return }
+            if let earlier = waiting[record.key], earlier.revision > record.revision { return }
+            if case .drink(let id, _)? = record.value, state.versions[JournalValue.sessionKey(id)] == nil {
+                waiting[record.key] = record
+                return
+            }
+            waiting[record.key] = nil
             state.acknowledge(record.key)
             state.versions[record.key] = record.revision
             incomingLatest[record.key] = record.latestDrink
@@ -160,11 +206,15 @@ extension StoredAppData {
                 changed = true
             }
         }
+        for record in records { try apply(record) }
+        for record in waiting.values { try apply(record) }
+        guard moreComing || waiting.isEmpty else { throw PersistenceError.invalidRecords }
+        state.waitingForHeader = waiting.isEmpty ? nil : waiting
         // A header can arrive alone. Retain its timestamp across checkpoints
         // until the referenced drink, its edit or its deletion has arrived.
         incomingLatest = incomingLatest.filter { state.versions[$0.value.key] == nil }
         state.incomingLatest = incomingLatest.isEmpty ? nil : incomingLatest
-        if changed {
+        if changed || previousHints != incomingLatest {
             // A header can arrive a batch ahead of its first drink. Empty active
             // logs have no local view, but their received version is still known.
             for value in Array(values.values) {
@@ -174,18 +224,49 @@ extension StoredAppData {
                     values[key] = .session(id, nil)
                 }
             }
-            try rebuild(from: values, state: state)
-            // Queue cascade deletions, adjusted bounds and any automatically closed log.
-            var canonical = journalValues
-            for (key, value) in values where canonical[key] == nil {
-                if case .session(_, nil) = value { canonical[key] = value }
+            try rebuild(from: values, state: &state)
+            sync = state
+            let canonical = journalValues
+            var deferred: [String: JournalValue] = [:]
+            for (key, value) in values where canonical[key] != value {
+                guard case .session = value else { continue }
+                if canonical[key] == nil {
+                    // A live header with no children is not a session deletion.
+                    values[key] = nil
+                } else if moreComing {
+                    deferred[key] = value
+                    values[key] = canonical[key]
+                }
             }
             state.track(from: values, to: canonical, at: date)
+            state.deferredHeaders = deferred.isEmpty ? nil : deferred
+            values = canonical
+        }
+        // Also recover a legacy copy that already checkpointed the last
+        // drink's tombstone with an unpublishable live header still queued.
+        for key in state.pending where key.hasPrefix("session-") && values[key] == nil && state.versions[key]?.deleted == false {
+            state.pending.remove(key)
         }
         sync = state
     }
 
-    private mutating func rebuild(from values: [String: JournalValue], state: JournalSyncState) throws {
+    mutating func reconcileCompetingSessions(previousActive: UUID?, previousLast: Date?) throws {
+        guard var state = sync, let competing = state.competingSessions else { return }
+        // Ending or clearing the winner settles its history. Naming a
+        // competing session explicitly saves just that session.
+        let remaining = sessions.filter { competing.contains($0.id) && $0.name == nil }
+        state.competingSessions = previousActive == activeSessionID && !remaining.isEmpty
+            ? Set(remaining.map(\.id)) : nil
+        sync = state
+        // An edit or deletion can move the winner behind a competing log.
+        // The sender won't see a new value when its own change echoes back.
+        if state.competingSessions != nil, let previousLast, let last = drinks.last, previousLast > last.timestamp {
+            try rebuild(from: journalValues, state: &state)
+            sync = state
+        }
+    }
+
+    private mutating func rebuild(from values: [String: JournalValue], state: inout JournalSyncState) throws {
         func recency(_ id: UUID, last: Drink) -> (Date, String) {
             let incoming = state.incomingLatest?[JournalValue.sessionKey(id)]
             return (max(last.timestamp, incoming?.timestamp ?? last.timestamp), id.uuidString)
@@ -234,6 +315,8 @@ extension StoredAppData {
                 drinks = log
             }
         }
+        let competing = Set(sessions.map(\.id)).subtracting(history.keys)
+        state.competingSessions = competing.isEmpty ? nil : competing
         sessions.sort { $0.startTime > $1.startTime }
     }
 }
