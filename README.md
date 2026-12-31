@@ -35,7 +35,11 @@ For device verification, use two signed devices with the same test Apple Account
 
 ## Release Pour Time to TestFlight
 
-After the release checks above, open **Actions → Release Pour Time to TestFlight → Run workflow**, select `main` and confirm. Only manual runs from `main` can upload a build through this workflow. Check **App Store Connect → TestFlight** for processing and tester availability.
+Before dispatch, complete the release checks above and check the latest released version in App Store Connect. After an App Store release, the next TestFlight upload must use a higher marketing version. A higher build number alone is insufficient.
+
+Open **Actions → Release Pour Time to TestFlight → Run workflow** and select `main`. Pour Time 3.1 is already released, so set `marketing_version` to **`3.2`** for the next upload. This optional input overrides both the app and Live Activity versions during archive without changing the project. Leave it blank only when the project version is open for uploads.
+
+Confirm **Run workflow**, then check **App Store Connect → TestFlight** for processing and tester availability. Only manual runs from `main` can upload through this workflow.
 
 The workflow needs three repository Actions secrets. Set `ASC_API_KEY_P8` to the complete multiline PEM from the .p8 file, `ASC_KEY_ID` to its key ID and `ASC_ISSUER_ID` to the team issuer ID. The key needs access to automatic signing and App Store Connect uploads for the project’s team. The branch check applies only to this release job. Other workflows can still reference repository secrets.
 

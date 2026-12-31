@@ -2,6 +2,11 @@ name: Release Pour Time to TestFlight
 
 on:
   workflow_dispatch:
+    inputs:
+      marketing_version:
+        description: 'Marketing version for both targets (e.g. 3.2). Leave blank to use the project version.'
+        required: false
+        type: string
 
 permissions:
   contents: read
@@ -14,7 +19,21 @@ jobs:
       cancel-in-progress: false
     runs-on: macos-latest
     timeout-minutes: 45
+    env:
+      MARKETING_VERSION_INPUT: ${{ inputs.marketing_version }}
     steps:
+      - name: Validate release branch and marketing version
+        shell: bash
+        run: |
+          if [ "$GITHUB_REF" != 'refs/heads/main' ]; then
+            echo "::error::Release requires the exact branch name main"
+            exit 1
+          fi
+          if [[ -n "$MARKETING_VERSION_INPUT" && ! "$MARKETING_VERSION_INPUT" =~ ^[0-9]+(\.[0-9]+){0,2}$ ]]; then
+            echo "::error::Use one to three numeric components for marketing_version (e.g. 3.2)"
+            exit 1
+          fi
+
       - name: Checkout
         uses: actions/checkout@v4
         with:
@@ -63,11 +82,15 @@ jobs:
           archive="$RUNNER_TEMP/BetterBAC.xcarchive"
           # Start above build 13 and use the same number for the app and Live Activity.
           build=$((13 + GITHUB_RUN_NUMBER))
+          versions=(CURRENT_PROJECT_VERSION="$build")
+          if [[ -n "$MARKETING_VERSION_INPUT" ]]; then
+            versions+=(MARKETING_VERSION="$MARKETING_VERSION_INPUT")
+          fi
           xcodebuild archive -quiet \
             -project BetterBAC.xcodeproj -scheme BetterBAC \
             -configuration Release -destination 'generic/platform=iOS' \
             -archivePath "$archive" "${signing[@]}" \
-            CURRENT_PROJECT_VERSION="$build"
+            "${versions[@]}"
 
           xcodebuild -exportArchive -quiet \
             -archivePath "$archive" "${signing[@]}" \
