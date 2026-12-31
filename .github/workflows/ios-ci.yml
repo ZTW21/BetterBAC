@@ -15,9 +15,7 @@ concurrency:
 
 jobs:
   build-and-test:
-    # Keep fork PRs off the self-hosted Mac in this public repository.
-    if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository
-    runs-on: [self-hosted, macOS, xcode]
+    runs-on: xcode-27
     timeout-minutes: 30
     steps:
       - name: Checkout
@@ -25,8 +23,25 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Show Xcode version
-        run: xcodebuild -version
+      - name: Select Xcode 27.1 or newer
+        run: |
+          # Prefer the verified 27.2 build, then the image default and other installations.
+          for app in /Applications/Xcode_27.2.app /Applications/Xcode.app /Applications/Xcode*.app; do
+            export DEVELOPER_DIR="$app/Contents/Developer"
+            [[ -x "$DEVELOPER_DIR/usr/bin/xcodebuild" ]] || continue
+            version=$(xcodebuild -version) || continue
+            [[ $version =~ ^Xcode\ ([0-9]+)\.([0-9]+) ]] || continue
+            major=${BASH_REMATCH[1]}
+            minor=${BASH_REMATCH[2]}
+            (( major > 27 || (major == 27 && minor >= 1) )) || continue
+            sdk=$(xcrun --sdk iphonesimulator --show-sdk-version) || continue
+            echo "$version"
+            echo "DEVELOPER_DIR=$DEVELOPER_DIR" >> "$GITHUB_ENV"
+            echo "SIMULATOR_SDK_VERSION=$sdk" >> "$GITHUB_ENV"
+            exit 0
+          done
+          echo "::error::No Xcode 27.1 or newer with the iOS Simulator SDK found"
+          exit 1
 
       - name: Run SwiftPM core unit tests (ClearSipCoreTests)
         run: swift test
@@ -37,15 +52,19 @@ jobs:
           SIM_UDID=$(xcrun simctl list devices available -j | python3 -I -c '
           import json, sys
           devices = json.load(sys.stdin)["devices"]
-          for runtime, models in sorted(devices.items(), reverse=True):
-              if "iOS" not in runtime:
-                  continue
-              for device in models:
+          sdk = tuple(map(int, sys.argv[1].split(".")[:2]))
+          def priority(runtime):
+              version = tuple(map(int, runtime.split(".iOS-")[1].split("-")[:2]))
+              return (version == sdk, version)
+
+          runtimes = [runtime for runtime in devices if ".iOS-" in runtime]
+          for runtime in sorted(runtimes, key=priority, reverse=True):
+              for device in devices[runtime]:
                   if device.get("isAvailable") and "iPhone" in device.get("name", ""):
                       print(device["udid"])
                       sys.exit(0)
           sys.exit("No available iPhone simulator found")
-          ')
+          ' "$SIMULATOR_SDK_VERSION")
           echo "udid=$SIM_UDID" >> "$GITHUB_OUTPUT"
 
       - name: Build BetterBAC app for iOS Simulator
