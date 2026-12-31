@@ -78,16 +78,20 @@ final class SessionActivityManager {
     private func reconcile(_ session: SessionActivity?) async {
         let enabled = ActivityAuthorizationInfo().areActivitiesEnabled
         let activities = LiveActivity.activities
-        let matching = activities.first {
-            enabled && $0.attributes.sessionID == session?.sessionID &&
+        let live = activities.first {
+            $0.attributes.sessionID == session?.sessionID &&
                 ($0.activityState == .active || $0.activityState == .stale)
         }
+        if !enabled, let live {
+            store.recordActivity(.authorizationDisabled, for: live.attributes.sessionID)
+        }
         // A foreground refresh can arrive before the state update stream catches up.
-        if matching == nil, let session {
+        if live == nil, let session {
             let previous = current?.attributes.sessionID == session.sessionID ? current :
                 activities.first { $0.attributes.sessionID == session.sessionID }
             if let previous { recordTermination(previous.activityState, for: session.sessionID) }
         }
+        let matching = enabled ? live : nil
         track(matching)
         for activity in activities where activity.id != matching?.id {
             await activity.end(nil, dismissalPolicy: .immediate)

@@ -13,7 +13,7 @@ final class PersistenceManager {
     }
 
     enum ActivityStatus: String {
-        case presented, dismissed, expired
+        case presented, dismissed, expired, authorizationDisabled
     }
 
     private static let activityKey = "sessionLiveActivity"
@@ -28,17 +28,17 @@ final class PersistenceManager {
     func recordActivity(_ status: ActivityStatus, for sessionID: UUID) {
         let previous = activityStatus(for: sessionID)
         guard previous != status else { return }
-        // iOS may remove an already ended activity from the Lock Screen later.
-        if previous == .expired && status == .dismissed { return }
-        if previous == .dismissed && status == .expired { return }
+        // Late ActivityKit callbacks must preserve the first termination reason.
+        if let previous, previous != .presented && status != .presented { return }
+        if status == .authorizationDisabled && previous == nil { return }
         // Only the current session needs a record.
         defaults.set([sessionID.uuidString: status.rawValue], forKey: Self.activityKey)
     }
 
     func canStartActivity(for session: SessionActivity) -> Bool {
         switch activityStatus(for: session.sessionID) {
-        case nil: return true
-        case .expired: return session.addedDrink
+        case nil, .expired: return session.addedDrink
+        case .authorizationDisabled: return true
         // A swipe while the app was suspended can leave no activity or callback.
         case .presented, .dismissed: return false
         }

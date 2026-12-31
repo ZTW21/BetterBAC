@@ -216,6 +216,28 @@ final class ClearSipCoreTests: XCTestCase {
         XCTAssertNil(activity)
     }
 
+    @MainActor func testMigratedSessionWaitsForANewDrinkBeforeFirstPresentation() async throws {
+        let (store, defaults, suite) = isolatedStore()
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let existing = drink(now.addingTimeInterval(-3600))
+        defaults.set(try JSONEncoder().encode([existing]), forKey: "drinks")
+        var activity: SessionActivity?
+        let model = SessionViewModel(persistence: store, at: now) { activity = $0 }
+        let restored = try XCTUnwrap(activity)
+        XCTAssertFalse(store.canStartActivity(for: restored))
+        model.refresh(at: now)
+        XCTAssertFalse(store.canStartActivity(for: try XCTUnwrap(activity)))
+        model.setPaceTarget(1, at: now)
+        XCTAssertFalse(store.canStartActivity(for: try XCTUnwrap(activity)))
+        XCTAssertTrue(model.addDrink(existing, at: now))
+        XCTAssertFalse(store.canStartActivity(for: try XCTUnwrap(activity)))
+
+        XCTAssertTrue(model.addDrink(drink(now), at: now))
+        let updated = try XCTUnwrap(activity)
+        XCTAssertEqual(updated.sessionID, restored.sessionID)
+        XCTAssertTrue(store.canStartActivity(for: updated))
+    }
+
     @MainActor func testActivityRestoresTargetAndSessionThenReplacesOrEndsIt() async throws {
         let (store, defaults, suite) = isolatedStore()
         defer { defaults.removePersistentDomain(forName: suite) }
@@ -236,6 +258,7 @@ final class ClearSipCoreTests: XCTestCase {
         XCTAssertEqual(initial.state.pace(at: later), reopened.metrics.averagePace)
         XCTAssertTrue(reopened.addDrink(drink(later), at: later))
         XCTAssertNotEqual(activity?.sessionID, initial.sessionID)
+        XCTAssertTrue(store.canStartActivity(for: try XCTUnwrap(activity)))
         XCTAssertEqual(activity?.state.firstDrinkTime, later)
         XCTAssertEqual(activity?.state.drinkCount, 1)
         reopened.setPaceTarget(nil, at: later)
@@ -249,6 +272,30 @@ final class ClearSipCoreTests: XCTestCase {
         XCTAssertNil(activity)
     }
 
+    @MainActor func testReenablingLiveActivitiesResumesTheSameSessionWithoutANewDrink() async throws {
+        let (store, defaults, suite) = isolatedStore()
+        defer { defaults.removePersistentDomain(forName: suite) }
+        var activity: SessionActivity?
+        let model = SessionViewModel(persistence: store, at: now) { activity = $0 }
+        XCTAssertTrue(model.addDrink(drink(now), at: now))
+        let id = try XCTUnwrap(activity).sessionID
+        store.recordActivity(.presented, for: id)
+        store.recordActivity(.authorizationDisabled, for: id)
+        // Ending the activity can also deliver late state updates.
+        store.recordActivity(.expired, for: id)
+        store.recordActivity(.dismissed, for: id)
+
+        let freshStore = PersistenceManager(defaults: try XCTUnwrap(UserDefaults(suiteName: suite)))
+        let reopened = SessionViewModel(persistence: freshStore, at: now) { activity = $0 }
+        let resumed = try XCTUnwrap(activity)
+        XCTAssertEqual(resumed.sessionID, id)
+        XCTAssertFalse(resumed.addedDrink)
+        XCTAssertTrue(freshStore.canStartActivity(for: resumed))
+        freshStore.recordActivity(.presented, for: id)
+        reopened.refresh(at: now)
+        XCTAssertFalse(freshStore.canStartActivity(for: try XCTUnwrap(activity)))
+    }
+
     @MainActor func testDismissalSurvivesColdRelaunchUntilSessionChanges() async throws {
         let (store, defaults, suite) = isolatedStore()
         defer { defaults.removePersistentDomain(forName: suite) }
@@ -259,6 +306,7 @@ final class ClearSipCoreTests: XCTestCase {
         XCTAssertTrue(store.canStartActivity(for: initial))
         store.recordActivity(.presented, for: initial.sessionID)
         store.recordActivity(.dismissed, for: initial.sessionID)
+        store.recordActivity(.authorizationDisabled, for: initial.sessionID)
 
         let freshStore = PersistenceManager(defaults: try XCTUnwrap(UserDefaults(suiteName: suite)))
         activity = nil
@@ -301,6 +349,7 @@ final class ClearSipCoreTests: XCTestCase {
         XCTAssertTrue(model.addDrink(last, at: last.timestamp))
         store.recordActivity(.expired, for: id)
         store.recordActivity(.dismissed, for: id)
+        store.recordActivity(.authorizationDisabled, for: id)
 
         let later = now.addingTimeInterval(8 * 3600)
         let freshStore = PersistenceManager(defaults: try XCTUnwrap(UserDefaults(suiteName: suite)))
@@ -347,6 +396,36 @@ final class ClearSipCoreTests: XCTestCase {
         model.refresh(at: now.addingTimeInterval(60))
         XCTAssertNotNil(model.storageError)
         XCTAssertEqual(updates, saved)
+    }
+
+    @MainActor func testStorageErrorBlocksTargetChangesUntilReloadSucceeds() async throws {
+        let (store, defaults, suite) = isolatedStore()
+        defer { defaults.removePersistentDomain(forName: suite) }
+        var activity: SessionActivity?
+        let model = SessionViewModel(persistence: store, at: now) { activity = $0 }
+        XCTAssertTrue(model.addDrink(drink(now), at: now))
+        model.setPaceTarget(1.25, at: now)
+        let saved = try XCTUnwrap(defaults.data(forKey: PersistenceManager.storageKey))
+        let beforeError = try XCTUnwrap(activity)
+        XCTAssertEqual(beforeError.state.paceTarget, 1.25)
+        defaults.set(Data("broken".utf8), forKey: PersistenceManager.storageKey)
+        model.endSession(at: now)
+        XCTAssertNotNil(model.storageError)
+        model.setPaceTarget(nil, at: now)
+        model.setPaceTarget(2, at: now)
+        XCTAssertEqual(model.paceTarget, 1.25)
+        XCTAssertEqual(store.paceTarget, 1.25)
+        XCTAssertEqual(activity, beforeError)
+
+        defaults.set(saved, forKey: PersistenceManager.storageKey)
+        model.reload(at: now)
+        XCTAssertNil(model.storageError)
+        model.setPaceTarget(nil, at: now)
+        XCTAssertNil(store.paceTarget)
+        let updated = try XCTUnwrap(activity)
+        XCTAssertEqual(updated.sessionID, beforeError.sessionID)
+        XCTAssertNil(updated.state.paceTarget)
+        XCTAssertEqual(updated.state.drinkCount, 1)
     }
 
     func testBackgroundReadDoesNotCreateOrMigrateALog() throws {

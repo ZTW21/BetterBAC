@@ -48,6 +48,7 @@ final class SessionViewModel: ObservableObject {
     }
 
     func setPaceTarget(_ target: Double?, at time: Date = Date()) {
+        guard storageError == nil else { return }
         if let target, !target.isFinite || target < 0 { return }
         persistence.paceTarget = target
         paceTarget = target
@@ -114,9 +115,11 @@ final class SessionViewModel: ObservableObject {
             let oldCount = drinks.count
             var addedDrink = false
             let saved = try persistence.update { data in
+                let sessionID = data.activeSessionID
                 let count = data.drinks.count
                 try mutation(&data)
-                addedDrink = data.drinks.count > count
+                // The first drink after an idle gap replaces the previous log.
+                addedDrink = data.drinks.count > count || (data.activeSessionID != sessionID && !data.drinks.isEmpty)
             }
             apply(saved, at: time, addedDrink: addedDrink)
             if drinks.count < oldCount { hydrationNudgeDismissedAtCount = min(hydrationNudgeDismissedAtCount, drinks.count) }

@@ -103,7 +103,12 @@ struct SettingsView: View {
         } header: {
             Text("Optional pace target")
         } footer: {
-            Text("Your Live Activity shows your target alongside your average pace in US standard drinks per hour.")
+            if sessionViewModel.storageError != nil {
+                Text("Your log has a storage error. Tap Retry Loading on Home before changing your pace target.")
+            } else {
+                Text("Your Live Activity shows your target alongside your average pace in US standard drinks per hour.")
+            }
         }
+        .disabled(sessionViewModel.storageError != nil)
     }
 }
