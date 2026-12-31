@@ -5,8 +5,7 @@ struct AddDrinkView: View {
     @ObservedObject var viewModel: SessionViewModel
     private let existingDrink: Drink?
     @State private var selectedType: DrinkType
-    @State private var amountText: String
-    @State private var abvText: String
+    @State private var servingInput: DrinkServingInput
     @State private var consumptionTime: Date
     @State private var timeWasEdited = false
     @State private var barcode: DrinkBarcode?
@@ -18,8 +17,10 @@ struct AddDrinkView: View {
         self.viewModel = viewModel
         existingDrink = drink
         _selectedType = State(initialValue: drink?.type ?? .beer)
-        _amountText = State(initialValue: Self.inputText(drink?.amountOz ?? DrinkType.beer.defaultAmount))
-        _abvText = State(initialValue: Self.inputText(drink?.abvPercent ?? DrinkType.beer.defaultABV))
+        _servingInput = State(initialValue: DrinkServingInput(
+            amountText: Self.inputText(drink?.amountOz ?? DrinkType.beer.defaultAmount),
+            abvText: Self.inputText(drink?.abvPercent ?? DrinkType.beer.defaultABV)
+        ))
         _consumptionTime = State(initialValue: drink?.timestamp ?? Date())
         _barcode = State(initialValue: drink?.barcode)
     }
@@ -48,17 +49,19 @@ struct AddDrinkView: View {
                             Label(type.rawValue, systemImage: AppTheme.icon(for: type)).tag(type)
                         }
                     }
-                    .onChange(of: selectedType) { _, _ in useDefaults() }
+                    .onChange(of: selectedType) { _, type in
+                        servingInput.typeChanged(to: type, barcode: barcode)
+                    }
                 }
                 Section("Amount (US fl oz)") {
-                    TextField("Amount in ounces", text: $amountText)
+                    TextField("Amount in ounces", text: $servingInput.amountText)
                         .keyboardType(.decimalPad)
                         .accessibilityLabel("Amount, in US fluid ounces")
                     Text("Common: \(selectedType.defaultAmount, specifier: "%.1f") oz")
                         .font(.caption).foregroundStyle(.secondary)
                 }
                 Section("ABV (%)") {
-                    TextField("ABV percentage", text: $abvText)
+                    TextField("ABV percentage", text: $servingInput.abvText)
                         .keyboardType(.decimalPad)
                         .accessibilityLabel("Alcohol by volume, percent")
                     Text("Enter 0% for an alcohol-free drink.").font(.caption).foregroundStyle(.secondary)
@@ -129,8 +132,7 @@ struct AddDrinkView: View {
             dismiss()
         case .needsDetails:
             barcode = code
-            amountText = ""
-            abvText = ""
+            servingInput = DrinkServingInput(amountText: "", abvText: "")
             if !timeWasEdited { consumptionTime = Date() }
         case .failed:
             break // The form displays the storage or input error.
@@ -138,14 +140,13 @@ struct AddDrinkView: View {
     }
 
     private var draft: Drink? {
-        guard let amount = Self.number(amountText), let abv = Self.number(abvText) else { return nil }
+        guard let amount = Self.number(servingInput.amountText), let abv = Self.number(servingInput.abvText) else { return nil }
         return Drink(id: existingDrink?.id ?? UUID(), timestamp: consumptionTime,
                      type: selectedType, amountOz: amount, abvPercent: abv, barcode: barcode)
     }
     private var isValidInput: Bool { draft?.isValid == true && consumptionTime <= Date() }
     private func useDefaults() {
-        amountText = Self.inputText(selectedType.defaultAmount)
-        abvText = Self.inputText(selectedType.defaultABV)
+        servingInput.useDefaults(for: selectedType)
     }
     private func saveDrink() {
         guard isValidInput, let draft else { return }

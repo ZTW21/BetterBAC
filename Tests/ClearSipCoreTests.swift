@@ -92,6 +92,32 @@ final class ClearSipCoreTests: XCTestCase {
         }
     }
 
+    func testTypeChangesPreserveServingInputWithBarcode() throws {
+        let code = try XCTUnwrap(DrinkBarcode(rawValue: "036000291452"))
+        for (amount, abv) in [("11.2", "6.25"), ("11.2", "0"), ("", ""), ("11.2", ""), ("", "6.25")] {
+            var input = DrinkServingInput(amountText: amount, abvText: abv)
+            for type in DrinkType.allCases {
+                input.typeChanged(to: type, barcode: code)
+                XCTAssertEqual(input.amountText, amount)
+                XCTAssertEqual(input.abvText, abv)
+            }
+        }
+    }
+
+    func testTypeChangesWithoutBarcodeAndExplicitDefaultsUseCommonValues() throws {
+        var input = DrinkServingInput(amountText: "11.2", abvText: "6.25")
+        input.typeChanged(to: .wine, barcode: nil)
+        XCTAssertEqual(input.amountText, DrinkInputParser.text(DrinkType.wine.defaultAmount))
+        XCTAssertEqual(input.abvText, DrinkInputParser.text(DrinkType.wine.defaultABV))
+
+        let code = try XCTUnwrap(DrinkBarcode(rawValue: "036000291452"))
+        input = DrinkServingInput(amountText: "", abvText: "")
+        input.typeChanged(to: .liquor, barcode: code)
+        input.useDefaults(for: .liquor)
+        XCTAssertEqual(input.amountText, DrinkInputParser.text(DrinkType.liquor.defaultAmount))
+        XCTAssertEqual(input.abvText, DrinkInputParser.text(DrinkType.liquor.defaultABV))
+    }
+
     @MainActor func testNewBarcodeRequiresDetailsThenRescanLogsOneServingAfterRelaunch() async throws {
         let (store, defaults, suite) = isolatedStore()
         defer { defaults.removePersistentDomain(forName: suite) }

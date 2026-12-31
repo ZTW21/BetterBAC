@@ -60,6 +60,21 @@ struct DrinkBarcode: RawRepresentable, Codable, Hashable {
     }
 }
 
+struct DrinkServingInput {
+    var amountText: String
+    var abvText: String
+
+    mutating func typeChanged(to type: DrinkType, barcode: DrinkBarcode?) {
+        guard barcode == nil else { return }
+        useDefaults(for: type)
+    }
+
+    mutating func useDefaults(for type: DrinkType) {
+        amountText = DrinkInputParser.text(type.defaultAmount)
+        abvText = DrinkInputParser.text(type.defaultABV)
+    }
+}
+
 enum DrinkInputParser {
     static func number(_ text: String, locale: Locale = .current) -> Double? {
         let value = Double(text.trimmingCharacters(in: .whitespacesAndNewlines)
