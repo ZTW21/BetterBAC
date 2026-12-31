@@ -10,6 +10,7 @@ struct HomeView: View {
     @ObservedObject var sessionViewModel: SessionViewModel
     @ObservedObject private var purchaseManager = PurchaseManager.shared
     @ObservedObject private var adConsent = AdConsentManager.shared
+    @AppStorage(DrinkVolumeUnit.preferenceKey) private var volumeUnit = DrinkVolumeUnit.imperial
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.layoutDirection) private var layoutDirection
     @Environment(\.horizontalSizeClass) private var sizeClass
@@ -84,9 +85,9 @@ struct HomeView: View {
             .scrollPosition(id: $scrollAnchor, anchor: .top)
             .navigationTitle("Pourtime")
             .toolbar { addDrinkToolbar }
-            .sheet(isPresented: $showingAddDrink) { AddDrinkView(viewModel: sessionViewModel) }
+            .sheet(isPresented: $showingAddDrink) { AddDrinkView(viewModel: sessionViewModel, unit: volumeUnit) }
             .sheet(item: $editingDrink) { selection in
-                AddDrinkView(viewModel: sessionViewModel, drink: selection.drink, sessionID: selection.sessionID)
+                AddDrinkView(viewModel: sessionViewModel, unit: volumeUnit, drink: selection.drink, sessionID: selection.sessionID)
             }
             .sheet(isPresented: $showingMetricHelp) { MetricHelpView() }
             .confirmationDialog("Delete This Drink?", isPresented: $showingDeleteConfirmation,

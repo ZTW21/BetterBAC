@@ -118,6 +118,57 @@ final class ClearSipCoreTests: XCTestCase {
         XCTAssertEqual(input.abvText, DrinkInputParser.text(DrinkType.liquor.defaultABV))
     }
 
+    func testMetricVolumeConversionAndLocalizedInput() throws {
+        let unit = DrinkVolumeUnit.metric
+        XCTAssertEqual(unit.amount(fromOunces: 12), 354.882, accuracy: 0.000001)
+        XCTAssertEqual(unit.ounces(fromAmount: 355), 355 / 29.5735, accuracy: 0.000001)
+        XCTAssertEqual(DrinkVolumeUnit.imperial.amount(fromOunces: 12), 12)
+        XCTAssertEqual(DrinkVolumeUnit.imperial.ounces(fromAmount: 12), 12)
+
+        let locale = Locale(identifier: "fr_FR")
+        XCTAssertEqual(unit.inputText(forOunces: 12, locale: locale), "354,88")
+        let tinyAmount = try XCTUnwrap(DrinkInputParser.number(unit.inputText(forOunces: 0.00001, locale: locale), locale: locale))
+        XCTAssertGreaterThan(tinyAmount, 0)
+    }
+
+    func testMetricFormPreservesExactStoredVolumeUntilEdited() throws {
+        let original = drink(now, amount: 12.3456789012345)
+        var input = DrinkServingInput(amountOz: original.amountOz, abvPercent: original.abvPercent, unit: .metric)
+        XCTAssertEqual(input.amountOz, original.amountOz)
+        input.abvText = DrinkInputParser.text(5)
+        XCTAssertEqual(input.amountOz, original.amountOz)
+
+        input.amountText = DrinkInputParser.text(500)
+        let editedAmount = try XCTUnwrap(input.amountOz)
+        XCTAssertEqual(editedAmount, 500 / 29.5735, accuracy: 0.000001)
+        let edited = drink(now, abv: 5, amount: editedAmount)
+        XCTAssertEqual(edited.alcoholGrams, 500 * 0.05 * 0.789, accuracy: 0.000001)
+        let imperialInput = DrinkServingInput(amountOz: editedAmount, abvPercent: 5, unit: .imperial)
+        XCTAssertEqual(imperialInput.amountOz, editedAmount)
+        input.amountText = "invalid"
+        XCTAssertNil(input.amountOz)
+        input.amountText = "0"
+        XCTAssertFalse(drink(now, amount: try XCTUnwrap(input.amountOz)).isValid)
+    }
+
+    func testMetricFormDefaultsAndBarcodeDetailsUseSelectedUnit() throws {
+        let code = try XCTUnwrap(DrinkBarcode(rawValue: "036000291452"))
+        var input = DrinkServingInput(amountText: "", abvText: "", unit: .metric)
+        input.typeChanged(to: .wine, barcode: code)
+        XCTAssertTrue(input.amountText.isEmpty)
+        input.useDefaults(for: .wine)
+        XCTAssertEqual(input.amountText, DrinkInputParser.text(147.87))
+        XCTAssertEqual(input.amountOz, DrinkType.wine.defaultAmount)
+        input.amountText = DrinkInputParser.text(150)
+        input.typeChanged(to: .other, barcode: code)
+        XCTAssertEqual(input.amountText, DrinkInputParser.text(150))
+        XCTAssertEqual(try XCTUnwrap(input.amountOz), 150 / 29.5735, accuracy: 0.000001)
+        input.typeChanged(to: .liquor, barcode: nil)
+        XCTAssertEqual(input.amountText, DrinkInputParser.text(44.36))
+        XCTAssertEqual(input.amountOz, DrinkType.liquor.defaultAmount)
+        XCTAssertEqual(input.abvText, DrinkInputParser.text(DrinkType.liquor.defaultABV))
+    }
+
     @MainActor func testNewBarcodeRequiresDetailsThenRescanLogsOneServingAfterRelaunch() async throws {
         let (store, defaults, suite) = isolatedStore()
         defer { defaults.removePersistentDomain(forName: suite) }

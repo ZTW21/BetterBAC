@@ -14,14 +14,15 @@ struct AddDrinkView: View {
     @State private var pendingScan: DrinkBarcode?
     @State private var showingDeleteConfirmation = false
 
-    init(viewModel: SessionViewModel, drink: Drink? = nil, sessionID: UUID? = nil) {
+    init(viewModel: SessionViewModel, unit: DrinkVolumeUnit, drink: Drink? = nil, sessionID: UUID? = nil) {
         self.viewModel = viewModel
         existingDrink = drink
         self.sessionID = sessionID ?? viewModel.activeSessionID
         _selectedType = State(initialValue: drink?.type ?? .beer)
         _servingInput = State(initialValue: DrinkServingInput(
-            amountText: Self.inputText(drink?.amountOz ?? DrinkType.beer.defaultAmount),
-            abvText: Self.inputText(drink?.abvPercent ?? DrinkType.beer.defaultABV)
+            amountOz: drink?.amountOz ?? DrinkType.beer.defaultAmount,
+            abvPercent: drink?.abvPercent ?? DrinkType.beer.defaultABV,
+            unit: unit
         ))
         _consumptionTime = State(initialValue: drink?.timestamp ?? Date())
         _barcode = State(initialValue: drink?.barcode)
@@ -56,11 +57,11 @@ struct AddDrinkView: View {
                         servingInput.typeChanged(to: type, barcode: barcode)
                     }
                 }
-                Section("Amount (US fl oz)") {
-                    TextField("Amount in ounces", text: $servingInput.amountText)
+                Section("Amount (\(servingInput.unit.symbol))") {
+                    TextField("Amount in \(servingInput.unit.name)", text: $servingInput.amountText)
                         .keyboardType(.decimalPad)
-                        .accessibilityLabel("Amount, in US fluid ounces")
-                    Text("Common: \(selectedType.defaultAmount, specifier: "%.1f") oz")
+                        .accessibilityLabel("Amount, in \(servingInput.unit.name)")
+                    Text("Common: \(servingInput.unit.inputText(forOunces: selectedType.defaultAmount)) \(servingInput.unit.symbol)")
                         .font(.caption).foregroundStyle(.secondary)
                 }
                 Section("ABV (%)") {
@@ -139,7 +140,7 @@ struct AddDrinkView: View {
             dismiss()
         case .needsDetails:
             barcode = code
-            servingInput = DrinkServingInput(amountText: "", abvText: "")
+            servingInput = DrinkServingInput(amountText: "", abvText: "", unit: servingInput.unit)
             if !timeWasEdited { consumptionTime = Date() }
         case .failed:
             break // The form displays the storage or input error.
@@ -147,7 +148,7 @@ struct AddDrinkView: View {
     }
 
     private var draft: Drink? {
-        guard let amount = Self.number(servingInput.amountText), let abv = Self.number(servingInput.abvText) else { return nil }
+        guard let amount = servingInput.amountOz, let abv = DrinkInputParser.number(servingInput.abvText) else { return nil }
         return Drink(id: existingDrink?.id ?? UUID(), timestamp: consumptionTime,
                      type: selectedType, amountOz: amount, abvPercent: abv, barcode: barcode)
     }
@@ -160,11 +161,5 @@ struct AddDrinkView: View {
         let saved = existingDrink == nil ? viewModel.addDrink(draft)
             : viewModel.updateDrink(draft, replacing: existingDrink, sessionID: sessionID)
         if saved { dismiss() }
-    }
-    private static func inputText(_ value: Double) -> String {
-        DrinkInputParser.text(value)
-    }
-    private static func number(_ text: String) -> Double? {
-        DrinkInputParser.number(text)
     }
 }

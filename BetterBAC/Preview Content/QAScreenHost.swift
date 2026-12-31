@@ -4,6 +4,7 @@ import SwiftUI
 struct QAScreenHost: View {
     let route: String
     @StateObject private var data: QADataStore
+    @AppStorage(DrinkVolumeUnit.preferenceKey) private var volumeUnit = DrinkVolumeUnit.imperial
     @State private var showingSheet = true
     @State private var acceptedWelcome = false
 
@@ -42,8 +43,8 @@ struct QAScreenHost: View {
                 } else {
                     MainTabView(initialTab: route == "profile" ? 1 : 0, profileViewModel: data.profile, sessionViewModel: data.session)
                         .sheet(isPresented: sheetPresentation) {
-                            if route == "add" { AddDrinkView(viewModel: data.session) }
-                            else if route == "edit", let drink = data.session.drinks.first { AddDrinkView(viewModel: data.session, drink: drink) }
+                            if route == "add" { AddDrinkView(viewModel: data.session, unit: volumeUnit) }
+                            else if route == "edit", let drink = data.session.drinks.first { AddDrinkView(viewModel: data.session, unit: volumeUnit, drink: drink) }
                             else { MetricHelpView() }
                         }
                 }

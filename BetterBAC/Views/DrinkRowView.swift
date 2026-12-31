@@ -2,6 +2,7 @@ import SwiftUI
 
 struct DrinkRowView: View {
     let drink: Drink
+    @AppStorage(DrinkVolumeUnit.preferenceKey) private var volumeUnit = DrinkVolumeUnit.imperial
     @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
@@ -29,7 +30,7 @@ struct DrinkRowView: View {
         .padding().background(.fill.quaternary).clipShape(.rect(cornerRadius: AppTheme.cardRadius))
         .contentShape(.rect(cornerRadius: AppTheme.cardRadius))
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("\(drink.type.rawValue), \(drink.amountOz.formatted()) US fluid ounces, \(drink.abvPercent.formatted()) percent ABV, consumed \(drink.timestamp.formatted(date: .abbreviated, time: .shortened))")
+        .accessibilityLabel("\(drink.type.rawValue), \(amountValue.formatted()) \(volumeUnit.name), \(drink.abvPercent.formatted()) percent ABV, consumed \(drink.timestamp.formatted(date: .abbreviated, time: .shortened))")
     }
 
     private var title: some View { Text(drink.type.rawValue).font(.subheadline.bold()) }
@@ -43,6 +44,7 @@ struct DrinkRowView: View {
             VStack(alignment: .leading, spacing: 4) { amount; abv }
         }
     }
-    private var amount: some View { Text("\(drink.amountOz, specifier: "%.1f") oz").font(.subheadline).foregroundStyle(.secondary) }
+    private var amountValue: Double { volumeUnit.amount(fromOunces: drink.amountOz) }
+    private var amount: some View { Text("\(amountValue, specifier: "%.1f") \(volumeUnit.symbol)").font(.subheadline).foregroundStyle(.secondary) }
     private var abv: some View { Text("\(drink.abvPercent, specifier: "%.1f")% ABV").font(.caption).foregroundStyle(.secondary) }
 }

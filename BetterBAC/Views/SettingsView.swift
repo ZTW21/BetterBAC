@@ -6,6 +6,7 @@ struct SettingsView: View {
     var sync: JournalSyncController?
     @ObservedObject private var purchaseManager = PurchaseManager.shared
     @ObservedObject private var adConsent = AdConsentManager.shared
+    @AppStorage(DrinkVolumeUnit.preferenceKey) private var volumeUnit = DrinkVolumeUnit.imperial
     @State private var name = ""
     @State private var targetText = ""
     @State private var loadedSettings = false
@@ -17,6 +18,16 @@ struct SettingsView: View {
     var body: some View {
         Form {
             if let sync { CloudSettingsSection(sync: sync) }
+            Section {
+                Toggle("Use metric units", isOn: Binding(
+                    get: { volumeUnit == .metric },
+                    set: { volumeUnit = $0 ? .metric : .imperial }
+                ))
+            } header: {
+                Text("Measurement units")
+            } footer: {
+                Text("Choose milliliters (mL) or US fluid ounces (fl oz) for drink amounts on this device. Pace uses US standard drinks in both modes.")
+            }
             Section("Optional profile") {
                 TextField("Name", text: $name).textContentType(.name)
                 Button("Save Profile") { showingSaveConfirmation = viewModel.saveProfile(name: name) }
