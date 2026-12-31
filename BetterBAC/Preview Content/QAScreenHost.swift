@@ -29,7 +29,7 @@ struct QAScreenHost: View {
                 if route == "welcome" && !acceptedWelcome {
                     DisclaimerView(hasAcceptedDisclaimer: $acceptedWelcome)
                 } else if route == "settings" {
-                    NavigationStack { SettingsView(viewModel: data.profile) }
+                    NavigationStack { SettingsView(viewModel: data.profile, sessionViewModel: data.session) }
                 } else if route == "details", let saved = data.session.sessions.first {
                     NavigationStack { SessionDetailView(session: saved, viewModel: data.session) }
                 } else if route == "insights" {

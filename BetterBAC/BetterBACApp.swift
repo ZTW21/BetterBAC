@@ -23,6 +23,9 @@ struct BetterBACApp: App {
                 if scenePhase == .active && hasAcceptedIntroduction { await AdConsentManager.shared.prepare() }
             }
         }
+        .backgroundTask(.appRefresh(SessionActivityManager.refreshID)) {
+            await SessionActivityManager.shared.refreshInBackground()
+        }
     }
 
     @ViewBuilder

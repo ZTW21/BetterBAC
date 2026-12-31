@@ -2,7 +2,6 @@ import Foundation
 
 enum SessionMetricsCalculator {
     static let gramsPerUSStandardDrink = 14.0
-    static let minimumPaceWindow: TimeInterval = 5 * 60
     static let recentIntakeWindow: TimeInterval = 60 * 60
 
     static func metrics(drinks: [Drink], at time: Date) -> SessionMetrics {
@@ -12,17 +11,14 @@ enum SessionMetricsCalculator {
         let recent = logged.filter { $0.timestamp > time.addingTimeInterval(-recentIntakeWindow) }
             .reduce(0) { $0 + standardDrinks(for: $1) }
         return SessionMetrics(
-            standardDrinks: total, pastHourStandardDrinks: recent, averagePace: pace(total: total, first: first, at: time),
+            drinkCount: logged.count, standardDrinks: total, pastHourStandardDrinks: recent,
+            averagePace: SessionPace.average(total: total, first: first, at: time),
             estimatedCalories: logged.reduce(0) { $0 + estimatedCalories(for: $1) }, firstDrinkTime: first
         )
     }
 
     static func standardDrinks(for drink: Drink) -> Double {
         drink.isValid ? drink.alcoholGrams / gramsPerUSStandardDrink : 0
-    }
-
-    private static func pace(total: Double, first: Date, at time: Date) -> Double {
-        total / (max(time.timeIntervalSince(first), minimumPaceWindow) / 3600)
     }
 
     static func estimatedCalories(for drink: Drink) -> Int {
@@ -45,7 +41,7 @@ enum SessionMetricsCalculator {
         guard let first = logged.first?.timestamp else { return [] }
         var times = Set(logged.map(\.timestamp))
         times.insert(end)
-        let floorEnd = first.addingTimeInterval(minimumPaceWindow)
+        let floorEnd = first.addingTimeInterval(SessionPace.minimumWindow)
         if floorEnd <= end { times.insert(floorEnd) }
         let duration = end.timeIntervalSince(first)
         let interval = max(60, duration / 600)
@@ -64,9 +60,9 @@ enum SessionMetricsCalculator {
                 drinkIndex += 1
             }
             if count > 0 && time > first {
-                points.append(PacePoint(id: points.count, time: time, pace: pace(total: previousTotal, first: first, at: time), drinkCount: 0))
+                points.append(PacePoint(id: points.count, time: time, pace: SessionPace.average(total: previousTotal, first: first, at: time), drinkCount: 0))
             }
-            points.append(PacePoint(id: points.count, time: time, pace: pace(total: total, first: first, at: time), drinkCount: count))
+            points.append(PacePoint(id: points.count, time: time, pace: SessionPace.average(total: total, first: first, at: time), drinkCount: count))
         }
         return points
     }

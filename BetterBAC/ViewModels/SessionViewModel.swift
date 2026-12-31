@@ -6,16 +6,21 @@ final class SessionViewModel: ObservableObject {
     @Published private(set) var drinks: [Drink] = []
     @Published private(set) var sessions: [DrinkingSession] = []
     @Published private(set) var metrics = SessionMetrics()
+    @Published private(set) var paceTarget: Double?
     @Published private(set) var evaluationTime: Date
     @Published private(set) var storageError: String?
     @Published private(set) var hydrationNudgeDismissedAtCount = 0
 
     private let persistence: PersistenceManager
+    private let onActivityChange: @MainActor (SessionActivity?) -> Void
     private var activeSessionID: UUID?
     static let idleGap: TimeInterval = 8 * 3600
 
-    init(persistence: PersistenceManager = .shared, at time: Date = Date()) {
+    init(persistence: PersistenceManager = .shared, at time: Date = Date(),
+         onActivityChange: @escaping @MainActor (SessionActivity?) -> Void = { _ in }) {
         self.persistence = persistence
+        self.onActivityChange = onActivityChange
+        paceTarget = persistence.paceTarget
         evaluationTime = time
         reload(at: time)
     }
@@ -37,6 +42,15 @@ final class SessionViewModel: ObservableObject {
     func refresh(at time: Date = Date()) {
         evaluationTime = time
         metrics = SessionMetricsCalculator.metrics(drinks: drinks, at: time)
+        guard storageError == nil else { return }
+        onActivityChange(SessionActivity(sessionID: activeSessionID, metrics: metrics, paceTarget: paceTarget, at: time))
+    }
+
+    func setPaceTarget(_ target: Double?, at time: Date = Date()) {
+        if let target, !target.isFinite || target < 0 { return }
+        persistence.paceTarget = target
+        paceTarget = target
+        refresh(at: time)
     }
 
     func dismissHydrationNudge() { hydrationNudgeDismissedAtCount = drinks.count }

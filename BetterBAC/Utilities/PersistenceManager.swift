@@ -7,12 +7,20 @@ final class PersistenceManager {
 
     init(defaults: UserDefaults = .standard) { self.defaults = defaults }
 
+    var paceTarget: Double? {
+        get { defaults.object(forKey: "paceTarget") as? Double }
+        set { defaults.set(newValue, forKey: "paceTarget") }
+    }
+
+    func loadExistingData() throws -> StoredAppData? {
+        guard let data = defaults.data(forKey: Self.storageKey) else { return nil }
+        let decoded = try JSONDecoder().decode(StoredAppData.self, from: data)
+        try validate(decoded)
+        return decoded
+    }
+
     func loadData() throws -> StoredAppData {
-        if let data = defaults.data(forKey: Self.storageKey) {
-            let decoded = try JSONDecoder().decode(StoredAppData.self, from: data)
-            try validate(decoded)
-            return decoded
-        }
+        if let data = try loadExistingData() { return data }
         // Decode every legacy key before writing anything. On failure, all
         // original bytes remain intact and the UI blocks destructive mutations.
         var migrated = StoredAppData()

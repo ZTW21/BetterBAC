@@ -41,7 +41,7 @@ struct ProfileView: View {
             .navigationTitle("Profile")
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
-                    NavigationLink { SettingsView(viewModel: viewModel) } label: { Label("Settings", systemImage: "gearshape") }
+                    NavigationLink { SettingsView(viewModel: viewModel, sessionViewModel: sessionViewModel) } label: { Label("Settings", systemImage: "gearshape") }
                 }
             }
             .onAppear { sessionViewModel.reload(); viewModel.loadProfile() }

@@ -187,6 +187,108 @@ final class ClearSipCoreTests: XCTestCase {
         XCTAssertTrue(reopened.sessions.isEmpty)
     }
 
+    @MainActor func testActivityFollowsSavedDrinksAndFirstDrinkEdits() async throws {
+        let (store, defaults, suite) = isolatedStore()
+        defer { defaults.removePersistentDomain(forName: suite) }
+        var activity: SessionActivity?
+        let model = SessionViewModel(persistence: store, at: now) { activity = $0 }
+        XCTAssertNil(activity)
+        let first = drink(now.addingTimeInterval(-3600))
+        var second = drink(now, abv: 0)
+        XCTAssertTrue(model.addDrink(first, at: now))
+        let id = try XCTUnwrap(activity?.sessionID)
+        XCTAssertEqual(id, try store.loadData().activeSessionID)
+        XCTAssertEqual(activity?.state.drinkCount, 1)
+        XCTAssertNil(activity?.state.paceTarget)
+        XCTAssertTrue(model.addDrink(second, at: now))
+        XCTAssertEqual(activity?.state.drinkCount, 2)
+        XCTAssertEqual(activity?.state.standardDrinks, first.alcoholGrams / 14)
+        second.timestamp = now.addingTimeInterval(-7200)
+        second.abvPercent = 20
+        XCTAssertTrue(model.updateDrink(second, at: now))
+        XCTAssertEqual(activity?.sessionID, id)
+        XCTAssertEqual(activity?.state.firstDrinkTime, second.timestamp)
+        XCTAssertEqual(activity?.state.pace(at: now), model.metrics.averagePace)
+        model.deleteDrink(id: second.id, at: now)
+        XCTAssertEqual(activity?.state.firstDrinkTime, first.timestamp)
+        XCTAssertEqual(activity?.state.drinkCount, 1)
+        model.deleteDrink(id: first.id, at: now)
+        XCTAssertNil(activity)
+    }
+
+    @MainActor func testActivityRestoresTargetAndSessionThenReplacesOrEndsIt() async throws {
+        let (store, defaults, suite) = isolatedStore()
+        defer { defaults.removePersistentDomain(forName: suite) }
+        var activity: SessionActivity?
+        let model = SessionViewModel(persistence: store, at: now) { activity = $0 }
+        XCTAssertTrue(model.addDrink(drink(now), at: now))
+        model.setPaceTarget(1.25, at: now)
+        model.setPaceTarget(.nan, at: now)
+        model.setPaceTarget(-1, at: now)
+        let initial = try XCTUnwrap(activity)
+        XCTAssertEqual(initial.state.paceTarget, 1.25)
+        activity = nil
+        let later = now.addingTimeInterval(8 * 3600)
+        let reopened = SessionViewModel(persistence: store, at: later) { activity = $0 }
+        XCTAssertEqual(activity?.sessionID, initial.sessionID)
+        XCTAssertEqual(activity?.state.paceTarget, 1.25)
+        XCTAssertEqual(activity?.state.updatedAt, later)
+        XCTAssertEqual(initial.state.pace(at: later), reopened.metrics.averagePace)
+        XCTAssertTrue(reopened.addDrink(drink(later), at: later))
+        XCTAssertNotEqual(activity?.sessionID, initial.sessionID)
+        XCTAssertEqual(activity?.state.firstDrinkTime, later)
+        XCTAssertEqual(activity?.state.drinkCount, 1)
+        reopened.setPaceTarget(nil, at: later)
+        XCTAssertNil(activity?.state.paceTarget)
+        XCTAssertNil(store.paceTarget)
+        reopened.endSession(at: later)
+        XCTAssertNil(activity)
+        XCTAssertTrue(reopened.addDrink(drink(later), at: later))
+        XCTAssertNotNil(activity)
+        reopened.clearAllDrinks(at: later)
+        XCTAssertNil(activity)
+    }
+
+    @MainActor func testFailedSaveDoesNotDismissActivity() async throws {
+        let (store, defaults, suite) = isolatedStore()
+        defer { defaults.removePersistentDomain(forName: suite) }
+        var updates: [SessionActivity?] = []
+        let model = SessionViewModel(persistence: store, at: now) { updates.append($0) }
+        XCTAssertTrue(model.addDrink(drink(now), at: now))
+        let saved = updates
+        defaults.set(Data("broken".utf8), forKey: PersistenceManager.storageKey)
+        model.endSession(at: now)
+        model.refresh(at: now.addingTimeInterval(60))
+        XCTAssertNotNil(model.storageError)
+        XCTAssertEqual(updates, saved)
+    }
+
+    func testBackgroundReadDoesNotCreateOrMigrateALog() throws {
+        let (store, defaults, suite) = isolatedStore()
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let entries = [drink(now)]
+        let legacy = try JSONEncoder().encode(entries)
+        defaults.set(legacy, forKey: "drinks")
+        XCTAssertNil(try store.loadExistingData())
+        XCTAssertNil(defaults.data(forKey: PersistenceManager.storageKey))
+        XCTAssertEqual(defaults.data(forKey: "drinks"), legacy)
+        let migrated = try store.loadData()
+        XCTAssertEqual(try store.loadExistingData(), migrated)
+    }
+
+    func testActivityStalenessTracksDisplayedPaceAndMinimumWindow() throws {
+        let state = SessionActivity.State(firstDrinkTime: now, drinkCount: 1, standardDrinks: 1,
+                                          paceTarget: nil, updatedAt: now)
+        XCTAssertEqual(state.pace(at: now.addingTimeInterval(299)), 12)
+        let boundary = try XCTUnwrap(state.staleDate)
+        XCTAssertGreaterThan(boundary.timeIntervalSince(now), 300)
+        XCTAssertGreaterThan(state.pace(at: boundary.addingTimeInterval(-1)), 11.95)
+        XCTAssertLessThan(state.pace(at: boundary.addingTimeInterval(1)), 11.95)
+        let zero = SessionActivity.State(firstDrinkTime: now, drinkCount: 1, standardDrinks: 0,
+                                         paceTarget: nil, updatedAt: now)
+        XCTAssertNil(zero.staleDate)
+    }
+
     func testLegacyMigrationRetainsRecordsAndDropsDerivedFields() throws {
         let (store, defaults, suite) = isolatedStore()
         defer { defaults.removePersistentDomain(forName: suite) }

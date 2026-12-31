@@ -11,7 +11,9 @@ struct MainTabView: View {
     init(initialTab: Int = 0, profileViewModel: ProfileViewModel? = nil, sessionViewModel: SessionViewModel? = nil) {
         _selectedTab = State(initialValue: initialTab)
         _profileViewModel = StateObject(wrappedValue: profileViewModel ?? ProfileViewModel())
-        _sessionViewModel = StateObject(wrappedValue: sessionViewModel ?? SessionViewModel())
+        _sessionViewModel = StateObject(wrappedValue: sessionViewModel ?? SessionViewModel(
+            onActivityChange: SessionActivityManager.shared.sync
+        ))
     }
 
     var body: some View {
@@ -31,9 +33,11 @@ struct MainTabView: View {
             if phase == .active {
                 sessionViewModel.reload()
                 profileViewModel.loadProfile()
+            } else if phase == .background {
+                sessionViewModel.refresh()
             }
         }
     }
 }
 
-#Preview { MainTabView() }
+#Preview { MainTabView(sessionViewModel: SessionViewModel()) }

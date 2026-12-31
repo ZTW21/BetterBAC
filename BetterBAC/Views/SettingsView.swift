@@ -2,10 +2,12 @@ import SwiftUI
 
 struct SettingsView: View {
     @ObservedObject var viewModel: ProfileViewModel
+    @ObservedObject var sessionViewModel: SessionViewModel
     @ObservedObject private var purchaseManager = PurchaseManager.shared
     @ObservedObject private var adConsent = AdConsentManager.shared
     @State private var name = ""
-    @State private var loadedName = false
+    @State private var targetText = ""
+    @State private var loadedSettings = false
     @State private var showingSaveConfirmation = false
     @State private var showingPurchaseSuccess = false
     @State private var showingDeleteConfirmation = false
@@ -22,6 +24,7 @@ struct SettingsView: View {
                 if viewModel.profileImage != nil { Button("Remove Profile Photo", role: .destructive) { viewModel.removeProfilePicture() } }
             }
             if let error = viewModel.storageError { Section { Text(error).foregroundStyle(AppTheme.destructive) } }
+            paceTargetSection
             Section("About your log") {
                 Button("How pace works") { showingMetricHelp = true }
                 Text("Drink logs, your optional name, and your profile photo are stored locally. Pourtime does not send these records to the advertising SDK.")
@@ -67,9 +70,10 @@ struct SettingsView: View {
         .scrollDismissesKeyboard(.interactively)
         .navigationTitle("Settings").navigationBarTitleDisplayMode(.inline)
         .task {
-            guard !loadedName else { return }
-            loadedName = true
+            guard !loadedSettings else { return }
+            loadedSettings = true
             name = viewModel.profile?.name ?? ""
+            if let target = sessionViewModel.paceTarget { targetText = DrinkInputParser.text(target) }
         }
         .sheet(isPresented: $showingMetricHelp) { MetricHelpView() }
         .alert("Profile Saved", isPresented: $showingSaveConfirmation) { }
@@ -77,5 +81,29 @@ struct SettingsView: View {
         .confirmationDialog("Delete Optional Profile?", isPresented: $showingDeleteConfirmation, titleVisibility: .visible) {
             Button("Delete Profile", role: .destructive) { viewModel.deleteProfile(); if viewModel.storageError == nil { name = "" } }
         } message: { Text("This removes your name and photo. Your drink logs and saved sessions remain available.") }
+    }
+
+    private var paceTargetSection: some View {
+        let target = DrinkInputParser.number(targetText)
+        let valid = target.map { $0 >= 0 } ?? false
+        return Section {
+            TextField("US standard drinks per hour", text: $targetText)
+                .keyboardType(.decimalPad)
+            if !targetText.isEmpty && !valid {
+                Text("Enter zero or a positive number.").font(.caption).foregroundStyle(AppTheme.destructive)
+            }
+            Button("Save Pace Target") { sessionViewModel.setPaceTarget(target) }
+                .disabled(!valid || target == sessionViewModel.paceTarget)
+            if sessionViewModel.paceTarget != nil {
+                Button("Remove Pace Target", role: .destructive) {
+                    targetText = ""
+                    sessionViewModel.setPaceTarget(nil)
+                }
+            }
+        } header: {
+            Text("Optional pace target")
+        } footer: {
+            Text("Your Live Activity shows your target alongside your average pace in US standard drinks per hour.")
+        }
     }
 }
