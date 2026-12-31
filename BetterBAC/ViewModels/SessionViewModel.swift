@@ -85,16 +85,17 @@ final class SessionViewModel: ObservableObject {
         }
     }
 
-    func editConflict(for drink: Drink?) -> String? {
-        guard let drink, !drinks.contains(drink) else { return nil }
-        return "This drink changed, was deleted or moved to history. Your changes can’t be saved. Tap Cancel to return to your log."
+    func editConflict(for drink: Drink?, sessionID: UUID? = nil) -> String? {
+        guard let drink, (sessionID != nil && sessionID != activeSessionID) || !drinks.contains(drink) else { return nil }
+        return "This drink or its session changed. Tap Cancel to review your latest log before editing or deleting."
     }
 
     @discardableResult
-    func updateDrink(_ drink: Drink, replacing original: Drink? = nil, at time: Date = Date()) -> Bool {
+    func updateDrink(_ drink: Drink, replacing original: Drink? = nil, sessionID: UUID? = nil, at time: Date = Date()) -> Bool {
         guard drink.isValid, drink.timestamp <= time else { return false }
         return mutate(at: time) { data in
-            guard let index = data.drinks.firstIndex(where: { $0.id == drink.id }),
+            guard sessionID == nil || data.activeSessionID == sessionID,
+                  let index = data.drinks.firstIndex(where: { $0.id == drink.id }),
                   original == nil || original == data.drinks[index] else { throw Conflict.staleDrink }
             data.drinks[index] = drink
             data.drinks.sort { $0.timestamp < $1.timestamp }
@@ -102,8 +103,16 @@ final class SessionViewModel: ObservableObject {
     }
 
     func deleteDrink(id: UUID, at time: Date = Date()) {
-        _ = mutate(at: time, intent: .deleteDrink) { data in
-            data.drinks.removeAll { $0.id == id }
+        guard let activeSessionID, let original = drinks.first(where: { $0.id == id }) else { return }
+        deleteDrink(original, sessionID: activeSessionID, at: time)
+    }
+
+    @discardableResult
+    func deleteDrink(_ original: Drink, sessionID: UUID, at time: Date = Date()) -> Bool {
+        mutate(at: time, intent: .deleteDrink) { data in
+            guard data.activeSessionID == sessionID,
+                  let index = data.drinks.firstIndex(of: original) else { throw Conflict.staleDrink }
+            data.drinks.remove(at: index)
             if data.drinks.isEmpty { data.activeSessionID = nil }
         }
     }
@@ -116,8 +125,13 @@ final class SessionViewModel: ObservableObject {
         }
     }
 
-    func endSession(at time: Date = Date()) {
-        if mutate(at: time, intent: .finishLog, { Self.archive(&$0, at: time) }) { hydrationNudgeDismissedAtCount = 0 }
+    @discardableResult
+    func endSession(sessionID: UUID? = nil, at time: Date = Date()) -> Bool {
+        guard let displayedID = sessionID ?? activeSessionID else { return false }
+        return mutate(at: time, intent: .finishLog) { data in
+            guard data.activeSessionID == displayedID else { throw Conflict.replacedSession }
+            Self.archive(&data, at: time)
+        }
     }
 
     func deleteSession(id: UUID) {

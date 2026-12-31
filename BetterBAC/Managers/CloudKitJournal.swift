@@ -3,6 +3,7 @@ import Foundation
 
 private extension JournalAccess {
     var zone: CKRecordZone.ID { CKRecordZone.ID(zoneName: zoneName, ownerName: CKCurrentUserDefaultName) }
+    var fenceID: CKRecord.ID { CKRecord.ID(recordName: fenceName, zoneID: zone) }
 }
 
 actor CloudKitJournal: JournalCloud {
@@ -84,41 +85,80 @@ actor CloudKitJournal: JournalCloud {
         try access.checkRemoval(current)
     }
 
+    private func decodeFence(_ record: CKRecord) throws -> JournalFence {
+        guard record.recordType == "JournalItem", record.recordChangeTag != nil,
+              let bytes = record["payload"] as? Data else { throw PersistenceError.verificationFailed }
+        guard (record["modelVersion"] as? NSNumber)?.intValue == JournalRecord.modelVersion else {
+            throw PersistenceError.unsupportedVersion
+        }
+        return try JSONDecoder().decode(JournalFence.self, from: bytes)
+    }
+
+    private func openZone(for access: JournalAccess, create: Bool) async throws -> UUID {
+        if create {
+            _ = try await database.save(CKRecordZone(zoneID: access.zone))
+            try await verify(access)
+        }
+        let record: CKRecord
+        do {
+            record = try await database.record(for: access.fenceID)
+        } catch let error as CKError where error.code == .unknownItem {
+            // First use or an older checkpoint without a fence. Never create a
+            // fence with journal data, or repair a previously observed fence.
+            guard access.generation == nil else { throw SyncFailure.zoneMissing }
+            try await verify(access)
+            let initial = CKRecord(recordType: "JournalItem", recordID: access.fenceID)
+            initial["modelVersion"] = NSNumber(value: JournalRecord.modelVersion)
+            initial["payload"] = try JSONEncoder().encode(JournalFence()) as NSData
+            let result = try await database.modifyRecords(saving: [initial], deleting: [],
+                                                          savePolicy: .ifServerRecordUnchanged, atomically: true)
+            guard let saved = result.saveResults[access.fenceID] else { throw PersistenceError.verificationFailed }
+            record = try saved.get()
+            try await verify(access)
+        }
+        try checkIdentity()
+        let fence = try decodeFence(record)
+        if let generation = access.generation, generation != fence.generation { throw SyncFailure.zoneMissing }
+        return fence.generation
+    }
+
     func changes(for access: JournalAccess, since token: Data?) async throws -> JournalChanges {
         try await perform {
             try await verify(access)
-            if token == nil {
-                _ = try await database.save(CKRecordZone(zoneID: access.zone))
-                try await verify(access)
-            }
+            let generation = try await openZone(for: access, create: token == nil && access.generation == nil)
             let cursor = token.flatMap { try? NSKeyedUnarchiver.unarchivedObject(ofClass: CKServerChangeToken.self, from: $0) }
             let page: JournalChanges
             do {
-                page = try await readChanges(in: access.zone, from: cursor)
+                page = try await readChanges(for: access, generation: generation, from: cursor)
             } catch let error as CKError where error.code == .changeTokenExpired {
-                page = try await readChanges(in: access.zone, from: nil)
+                page = try await readChanges(for: access, generation: generation, from: nil)
             }
             try await verify(access)
             return page
         }
     }
 
-    private func readChanges(in zone: CKRecordZone.ID, from cursor: CKServerChangeToken?) async throws -> JournalChanges {
+    private func readChanges(for access: JournalAccess, generation: UUID, from cursor: CKServerChangeToken?) async throws -> JournalChanges {
         try checkIdentity()
-        let page = try await database.recordZoneChanges(inZoneWith: zone, since: cursor, resultsLimit: 200)
+        let page = try await database.recordZoneChanges(inZoneWith: access.zone, since: cursor, resultsLimit: 200)
         try checkIdentity()
         var records: [String: JournalRecord] = [:]
         for (id, result) in page.modificationResultsByID {
+            if id.recordName == access.fenceName {
+                guard try decodeFence(result.get().record).generation == generation else { throw SyncFailure.zoneMissing }
+                continue
+            }
             records[id.recordName] = try decode(result.get().record)
         }
         for deletion in page.deletions {
             let key = deletion.recordID.recordName
+            if key == access.fenceName { continue }
             // Pour Time writes versioned tombstones. A raw CloudKit deletion
             // carries no edit time, so replay must never use the receiver's clock.
             records[key] = JournalRecord(key: key, revision: .legacyDeletion, value: nil)
         }
         let token = try NSKeyedArchiver.archivedData(withRootObject: page.changeToken, requiringSecureCoding: true)
-        return JournalChanges(records: Array(records.values), token: token, moreComing: page.moreComing)
+        return JournalChanges(records: Array(records.values), token: token, moreComing: page.moreComing, generation: generation)
     }
 
     func save(_ records: [JournalRecord], for access: JournalAccess) async throws {
@@ -128,8 +168,16 @@ actor CloudKitJournal: JournalCloud {
             let liveParents = Set(records.filter { !$0.revision.deleted }.compactMap(\.parentKey))
             let keys = Set(changes.keys).union(records.compactMap(\.parentKey))
             let ids = keys.map { CKRecord.ID(recordName: $0, zoneID: access.zone) }
-            let existing = try await database.records(for: ids)
+            let existing = try await database.records(for: ids + [access.fenceID])
             try checkIdentity()
+            guard let fenceResult = existing[access.fenceID] else { throw PersistenceError.verificationFailed }
+            let fence: CKRecord
+            do {
+                fence = try fenceResult.get()
+            } catch let error as CKError where error.code == .unknownItem {
+                throw SyncFailure.zoneMissing
+            }
+            let nextFence = try access.fenceForUpload(decodeFence(fence))
             var writes: [CKRecord] = []
             var files: [URL] = []
             defer { for url in files { try? FileManager.default.removeItem(at: url) } }
@@ -180,6 +228,10 @@ actor CloudKitJournal: JournalCloud {
                 writes.append(record)
             }
             guard !writes.isEmpty else { return }
+            // The marker lives in another zone. A late zone creation can race
+            // its last check, so require the fetched change tag in this commit.
+            fence["payload"] = try JSONEncoder().encode(nextFence) as NSData
+            writes.append(fence)
             try await verify(access)
             let result = try await database.modifyRecords(saving: writes, deleting: [],
                                                           savePolicy: .ifServerRecordUnchanged, atomically: true)
@@ -190,6 +242,9 @@ actor CloudKitJournal: JournalCloud {
             for record in writes {
                 guard let saved = result.saveResults[record.recordID] else { throw PersistenceError.verificationFailed }
                 do { _ = try saved.get() }
+                catch let error as CKError where record.recordID == access.fenceID && error.code == .unknownItem {
+                    throw SyncFailure.zoneMissing
+                }
                 catch let error as CKError where error.code == .batchRequestFailed { batchError = error }
             }
             if let batchError { throw batchError }
@@ -269,8 +324,7 @@ actor CloudKitJournal: JournalCloud {
             case .notAuthenticated:
                 throw SyncFailure.unavailable
             case .zoneNotFound, .userDeletedZone:
-                // Only a completed marker can certify removal.
-                throw SyncFailure.temporary(code: code)
+                throw SyncFailure.zoneMissing
             case .networkUnavailable, .networkFailure, .requestRateLimited, .serviceUnavailable,
                  .zoneBusy, .serverRecordChanged, .batchRequestFailed, .serverResponseLost,
                  .accountTemporarilyUnavailable, .operationCancelled:

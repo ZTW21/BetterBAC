@@ -123,8 +123,9 @@ struct SettingsView: View {
 
 private struct CloudSettingsSection: View {
     @ObservedObject var sync: JournalSyncController
-    @State private var confirmingRemoval = false
+    @State private var confirmingRemoval: JournalIdentity?
     @State private var confirmingIdentity: JournalIdentity?
+    @State private var confirmingRecovery: JournalIdentity?
 
     var body: some View {
         Section {
@@ -140,15 +141,29 @@ private struct CloudSettingsSection: View {
                     } message: { _ in
                         Text("Sync can upload your local logs, history, pace target, name and photo to the iCloud account signed in on this device. Confirm only if this is your account.")
                     }
+            } else if sync.enabled, let identity = sync.recoveryToConfirm {
+                Button("Recover iCloud Journal") { confirmingRecovery = identity }
+                    .confirmationDialog("Restore your journal to iCloud?",
+                        isPresented: Binding(get: { confirmingRecovery != nil }, set: { if !$0 { confirmingRecovery = nil } }),
+                        titleVisibility: .visible, presenting: confirmingRecovery) { observed in
+                        Button("Recover and Sync") { sync.confirmRecovery(observed) }
+                    } message: { _ in
+                        Text("Pour Time will check for a restored copy, merge changes and deletions, and upload your local journal to this iCloud account. This can recreate data deleted outside Pour Time.")
+                    }
             } else if sync.enabled && sync.needsAttention {
                 Button("Retry Sync", action: sync.retryNow)
             }
-            Button("Remove data from iCloud for this app", role: .destructive) { confirmingRemoval = true }
-                .confirmationDialog("Remove your Pour Time journal from iCloud?", isPresented: $confirmingRemoval, titleVisibility: .visible) {
-                    Button("Remove from iCloud", role: .destructive, action: sync.removeFromCloud)
-                } message: {
-                    Text("This turns off sync and deletes your journal, settings and profile from iCloud. Local copies stay on your devices. Turning sync back on can upload them again.")
-                }
+            Button("Remove data from iCloud for this app", role: .destructive) {
+                Task { confirmingRemoval = await sync.prepareRemoval() }
+            }
+            .disabled(sync.preparingRemoval)
+            .confirmationDialog("Remove your Pour Time journal from iCloud?",
+                isPresented: Binding(get: { confirmingRemoval != nil }, set: { if !$0 { confirmingRemoval = nil } }),
+                titleVisibility: .visible, presenting: confirmingRemoval) { identity in
+                Button("Remove from iCloud", role: .destructive) { sync.removeFromCloud(confirmedIdentity: identity) }
+            } message: { _ in
+                Text("This turns off sync and deletes your journal, settings and profile from iCloud. Local copies stay on your devices. Turning sync back on can upload them again.")
+            }
         } header: {
             Text("iCloud")
         } footer: {

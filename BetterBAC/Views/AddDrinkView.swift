@@ -4,6 +4,7 @@ struct AddDrinkView: View {
     @Environment(\.dismiss) private var dismiss
     @ObservedObject var viewModel: SessionViewModel
     private let existingDrink: Drink?
+    private let sessionID: UUID?
     @State private var selectedType: DrinkType
     @State private var servingInput: DrinkServingInput
     @State private var consumptionTime: Date
@@ -13,9 +14,10 @@ struct AddDrinkView: View {
     @State private var pendingScan: DrinkBarcode?
     @State private var showingDeleteConfirmation = false
 
-    init(viewModel: SessionViewModel, drink: Drink? = nil) {
+    init(viewModel: SessionViewModel, drink: Drink? = nil, sessionID: UUID? = nil) {
         self.viewModel = viewModel
         existingDrink = drink
+        self.sessionID = sessionID ?? viewModel.activeSessionID
         _selectedType = State(initialValue: drink?.type ?? .beer)
         _servingInput = State(initialValue: DrinkServingInput(
             amountText: Self.inputText(drink?.amountOz ?? DrinkType.beer.defaultAmount),
@@ -26,7 +28,7 @@ struct AddDrinkView: View {
     }
 
     var body: some View {
-        let conflict = viewModel.editConflict(for: existingDrink)
+        let conflict = viewModel.editConflict(for: existingDrink, sessionID: sessionID)
         NavigationStack {
             Form {
                 if let barcode {
@@ -114,9 +116,8 @@ struct AddDrinkView: View {
             }
             .confirmationDialog("Delete This Drink?", isPresented: $showingDeleteConfirmation, titleVisibility: .visible) {
                 Button("Delete Drink", role: .destructive) {
-                    if let drink = existingDrink {
-                        viewModel.deleteDrink(id: drink.id)
-                        if viewModel.storageError == nil { dismiss() }
+                    if let drink = existingDrink, let sessionID, viewModel.deleteDrink(drink, sessionID: sessionID) {
+                        dismiss()
                     }
                 }
             }
@@ -156,7 +157,8 @@ struct AddDrinkView: View {
     }
     private func saveDrink() {
         guard isValidInput, let draft else { return }
-        let saved = existingDrink == nil ? viewModel.addDrink(draft) : viewModel.updateDrink(draft, replacing: existingDrink)
+        let saved = existingDrink == nil ? viewModel.addDrink(draft)
+            : viewModel.updateDrink(draft, replacing: existingDrink, sessionID: sessionID)
         if saved { dismiss() }
     }
     private static func inputText(_ value: Double) -> String {

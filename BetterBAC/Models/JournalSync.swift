@@ -100,6 +100,8 @@ struct JournalSyncState: Codable, Equatable {
     // A removal can be confirmed before consenting to the first sync.
     var unboundRemovalAccount: String?
     var token: Data?
+    var zoneGeneration: UUID?
+    var needsZoneRecovery: Bool?
     var versions: [String: JournalRevision] = [:]
     var incomingLatest: [String: JournalRecord.LatestDrink]?
     var waitingForHeader: [String: JournalRecord]?
@@ -112,7 +114,8 @@ struct JournalSyncState: Codable, Equatable {
     var itemsMigrated = 0
 
     private enum CodingKeys: String, CodingKey {
-        case identity, account, removalID, unboundRemovalAccount, token, versions, incomingLatest, waitingForHeader
+        case identity, account, removalID, unboundRemovalAccount, token, zoneGeneration, needsZoneRecovery
+        case versions, incomingLatest, waitingForHeader
         case archiveHeaders = "deferredHeaders"
         case competingSessions, pending, migrationComplete, itemsMigrated
     }
@@ -284,12 +287,14 @@ extension StoredAppData {
         sync = state
     }
 
-    mutating func prepareForNewZone(_ removalID: UUID) throws {
+    mutating func prepareForNewZone(_ removalID: UUID?) throws {
         guard var state = sync else { throw PersistenceError.invalidRecords }
         // Reset transport progress only. A peer may already have restored an
         // older copy. Reconcile it against the same live revisions and deletions.
         state.removalID = removalID
         state.token = nil
+        state.zoneGeneration = nil
+        state.needsZoneRecovery = nil
         state.incomingLatest = nil
         state.waitingForHeader = nil
         state.migrationComplete = false

@@ -15,7 +15,9 @@ private actor TestCloud: JournalCloud {
     private var interruption: Interruption?
     private(set) var marker: JournalRemoval?
     private var zoneName: String?
+    private(set) var fence: JournalFence?
     private var afterLookup: (@MainActor () throws -> Void)?
+    private var beforeCommit: (@MainActor () async throws -> Void)?
     private var afterSave: (@MainActor () throws -> Void)?
     private(set) var batches: [[String]] = []
     private(set) var reads = 0
@@ -37,6 +39,7 @@ private actor TestCloud: JournalCloud {
     }
     func failNextPull(_ error: SyncFailure) { pullFailure = error }
     func failNextSave(_ error: SyncFailure) { saveFailure = error }
+    func onNextCommit(_ action: @escaping @MainActor () async throws -> Void) { beforeCommit = action }
     func onNextSave(_ action: @escaping @MainActor () throws -> Void) { afterSave = action }
 
     func observedIdentity() throws -> Data {
@@ -60,7 +63,11 @@ private actor TestCloud: JournalCloud {
     func changes(for access: JournalAccess, since token: Data?) throws -> JournalChanges {
         guard user == access.account else { throw SyncFailure.differentAccount }
         try access.checkRemoval(marker)
-        if token == nil { zoneName = access.zoneName }
+        if token == nil && access.generation == nil { zoneName = access.zoneName }
+        guard zoneName == access.zoneName else { throw SyncFailure.zoneMissing }
+        if fence == nil && access.generation == nil { fence = JournalFence() }
+        guard let fence else { throw SyncFailure.zoneMissing }
+        if let generation = access.generation, generation != fence.generation { throw SyncFailure.zoneMissing }
         pulls.append(access.account)
         if let pullFailure {
             self.pullFailure = nil
@@ -75,7 +82,20 @@ private actor TestCloud: JournalCloud {
         guard offset <= changes.count else { throw PersistenceError.invalidRecords }
         let end = min(offset + pageSize, changes.count)
         let delta = changes[offset..<end].reduce(into: [String: JournalRecord]()) { $0[$1.key] = $1 }
-        return JournalChanges(records: Array(delta.values), token: try JSONEncoder().encode(end), moreComing: end < changes.count)
+        return JournalChanges(records: Array(delta.values), token: try JSONEncoder().encode(end),
+                              moreComing: end < changes.count, generation: fence.generation)
+    }
+
+    func finishDelayedCreation(withFence: Bool) {
+        zoneName = Self.first.zoneName
+        if withFence { fence = JournalFence() }
+    }
+
+    func seed(_ records: [JournalRecord]) async throws {
+        if zoneName == nil { finishDelayedCreation(withFence: true) }
+        var access = Self.first
+        access.generation = fence?.generation
+        try await save(records, for: access)
     }
 
     func save(_ records: [JournalRecord], for access: JournalAccess) async throws {
@@ -85,7 +105,14 @@ private actor TestCloud: JournalCloud {
             self.saveFailure = nil
             throw saveFailure
         }
-        zoneName = access.zoneName
+        let fetched = fence
+        let next = try access.fenceForUpload(fetched)
+        let before = beforeCommit
+        beforeCommit = nil
+        try await before?()
+        // Model the server's conditional, atomic save after the last marker read.
+        guard zoneName == access.zoneName, fence == fetched else { throw SyncFailure.zoneMissing }
+        fence = next
         let bytes = try JSONEncoder().encode(records)
         let decoded = try JSONDecoder().decode([JournalRecord].self, from: bytes)
         let edits = Dictionary(uniqueKeysWithValues: decoded.map { ($0.key, $0) })
@@ -131,6 +158,7 @@ private actor TestCloud: JournalCloud {
         }
         guard access.zoneName == zoneName else { return }
         zoneName = nil
+        fence = nil
         items.removeAll()
         changes.removeAll()
     }
@@ -158,6 +186,12 @@ final class JournalSyncTests: XCTestCase {
         await sync.refreshInBackground()
         let identity = try XCTUnwrap(sync.identityToConfirm)
         sync.confirmIdentity(identity)
+        await sync.refreshInBackground()
+    }
+
+    @MainActor private func confirmRemoval(_ sync: JournalSyncController) async throws {
+        let identity = await sync.prepareRemoval()
+        sync.removeFromCloud(confirmedIdentity: try XCTUnwrap(identity))
         await sync.refreshInBackground()
     }
 
@@ -324,8 +358,7 @@ final class JournalSyncTests: XCTestCase {
         await sync.refreshInBackground()
         XCTAssertNotNil(sync.identityToConfirm)
         try store.update { $0.paceTarget = nil }
-        sync.removeFromCloud()
-        await sync.refreshInBackground()
+        try await confirmRemoval(sync)
         XCTAssertNil(try store.loadData().sync?.account)
         sync.setEnabled(true)
         await sync.refreshInBackground()
@@ -360,12 +393,39 @@ final class JournalSyncTests: XCTestCase {
         XCTAssertNotNil(sync.identityToConfirm)
     }
 
+    @MainActor func testUnboundRemovalRejectsIdentityChangeWhileDialogIsOpen() async throws {
+        for (user, token) in [("second", "second"), ("second", "first"), ("first", "rotated")] {
+            let store = device(), cloud = TestCloud()
+            try store.update { $0.paceTarget = 1 }
+            let sync = JournalSyncController(store: store, cloud: cloud)
+            sync.setEnabled(false)
+            let verified = await sync.prepareRemoval()
+            let original = try XCTUnwrap(verified)
+            let before = try store.loadData()
+            XCTAssertNil(before.sync?.account)
+            XCTAssertNil(before.sync?.unboundRemovalAccount)
+
+            await cloud.signIn(as: user, token: token)
+            let other = device()
+            try other.update { $0.paceTarget = 2 }
+            try await confirmFirstSync(JournalSyncController(store: other, cloud: cloud))
+            sync.removeFromCloud(confirmedIdentity: original)
+            await sync.refreshInBackground()
+
+            let marker = await cloud.marker
+            let items = await cloud.items
+            XCTAssertNil(marker)
+            XCTAssertEqual(items.values.first?.value, .paceTarget(2))
+            XCTAssertTrue(sync.needsAttention)
+            XCTAssertEqual(try store.loadData(), before)
+        }
+    }
+
     @MainActor func testUnboundRemovalDoesNotSelectAnotherAccountsZone() async throws {
         let store = device(), first = TestCloud(), second = TestCloud()
         try store.update { $0.paceTarget = 1 }
         let original = JournalSyncController(store: store, cloud: first)
-        original.removeFromCloud()
-        await original.refreshInBackground()
+        try await confirmRemoval(original)
         XCTAssertNotNil(try store.loadData().sync?.removalID)
         XCTAssertNil(try store.loadData().sync?.account)
         await second.signIn(as: "second")
@@ -607,6 +667,49 @@ final class JournalSyncTests: XCTestCase {
         XCTAssertEqual(try a.loadData(), refreshed)
     }
 
+    @MainActor func testDeleteConfirmationRejectsRemoteEditOrReplacementSession() async throws {
+        for replaceSession in [false, true] {
+            let store = device(), entry = drink()
+            let model = SessionViewModel(persistence: store)
+            XCTAssertTrue(model.addDrink(entry, at: entry.timestamp))
+            let displayed = try XCTUnwrap(model.activeSessionID)
+            let replacement = UUID()
+            var edited = entry
+            edited.barcode = try XCTUnwrap(DrinkBarcode(rawValue: "036000291452"))
+            // A legacy copy may contain an identical drink under another parent.
+            let changes: [JournalValue] = replaceSession
+                ? [.session(replacement, nil), .drink(replacement, entry), .drink(replacement, drink(60))]
+                : [.drink(displayed, edited)]
+            let records = changes.map {
+                JournalRecord(key: $0.key, revision: .init(time: .distantFuture, nonce: UUID(), deleted: false), value: $0)
+            }
+            let refreshed = try store.checkpoint { try $0.merge(records, token: Data([1])) }
+            XCTAssertNil(model.editConflict(for: entry, sessionID: displayed))
+            XCTAssertFalse(model.deleteDrink(entry, sessionID: displayed))
+            XCTAssertNotNil(model.editConflict(for: entry, sessionID: displayed))
+            XCTAssertFalse(model.deleteDrink(entry, sessionID: displayed))
+            XCTAssertNil(model.storageError)
+            XCTAssertEqual(try store.loadData(), refreshed)
+        }
+    }
+
+    @MainActor func testEndAndSaveRejectsReplacementBeforeViewRefresh() async throws {
+        let store = device(), entry = drink(), replacement = UUID()
+        let model = SessionViewModel(persistence: store)
+        XCTAssertTrue(model.addDrink(entry, at: entry.timestamp))
+        let displayed = try XCTUnwrap(model.activeSessionID)
+        let values: [JournalValue] = [.session(replacement, nil), .drink(replacement, drink(60))]
+        let records = values.map { JournalRecord(key: $0.key, revision: .legacy, value: $0) }
+        let refreshed = try store.checkpoint { try $0.merge(records, token: Data([1])) }
+        XCTAssertEqual(refreshed.activeSessionID, replacement)
+        XCTAssertEqual(model.activeSessionID, displayed)
+        XCTAssertFalse(model.endSession(sessionID: displayed))
+        XCTAssertEqual(model.activeSessionID, replacement)
+        XCTAssertFalse(model.endSession(sessionID: displayed))
+        XCTAssertNil(model.storageError)
+        XCTAssertEqual(try store.loadData(), refreshed)
+    }
+
     @MainActor func testEditFailsWhenSyncDeletesOrArchivesDrink() async throws {
         for archive in [false, true] {
             let cloud = TestCloud()
@@ -692,13 +795,161 @@ final class JournalSyncTests: XCTestCase {
         let updated = await cloud.items
         XCTAssertEqual(updated.count, 1)
         XCTAssertEqual(updated.values.first?.value, .paceTarget(2))
-        sync.removeFromCloud()
-        await sync.refreshInBackground()
+        try await confirmRemoval(sync)
         let after = await cloud.items
         XCTAssertTrue(after.isEmpty)
         XCTAssertFalse(sync.enabled)
         XCTAssertEqual(try store.loadData().paceTarget, 2)
         XCTAssertNil(try store.loadData().sync?.token)
+    }
+
+    @MainActor func testDelayedZoneCreationCannotAcceptAnAuthorizedUploadAfterRemoval() async throws {
+        for recreateFence in [false, true] {
+            let cloud = TestCloud(), store = device()
+            let sync = JournalSyncController(store: store, cloud: cloud)
+            await sync.refreshInBackground()
+            let generation = try XCTUnwrap(store.loadData().sync?.zoneGeneration)
+            let access = JournalAccess(account: "first", removalID: nil, generation: generation)
+            let original = await cloud.fence
+            let next = try access.fenceForUpload(original)
+            XCTAssertEqual(next.generation, generation)
+            XCTAssertNotEqual(next.writeID, original?.writeID)
+            try store.update { $0.paceTarget = 2 }
+            await cloud.onNextCommit {
+                _ = try await cloud.remove(for: TestCloud.first)
+                // A tokenless request already past its marker check arrives
+                // after verified deletion but before the authorized batch.
+                await cloud.finishDelayedCreation(withFence: recreateFence)
+            }
+            await sync.refreshInBackground()
+            let marker = await cloud.marker
+            guard case .completed = marker else { return XCTFail("Removal did not complete") }
+            let replacement = await cloud.fence
+            XCTAssertThrowsError(try access.fenceForUpload(replacement))
+            let items = await cloud.items
+            let batches = await cloud.batches
+            XCTAssertTrue(items.isEmpty)
+            XCTAssertTrue(batches.isEmpty)
+            XCTAssertEqual(try store.loadData().sync?.pending, Set([JournalValue.paceTarget(2).key]))
+            XCTAssertFalse(sync.enabled)
+            XCTAssertNil(sync.recoveryToConfirm)
+            XCTAssertTrue(sync.needsAttention)
+        }
+    }
+
+    @MainActor func testExternalZoneDeletionRequiresRecoveryAndReconcilesRevisions() async throws {
+        for restoredByPeer in [false, true] {
+            let cloud = TestCloud(), store = device()
+            let sync = JournalSyncController(store: store, cloud: cloud)
+            let model = SessionViewModel(persistence: store)
+            let first = drink(), second = drink(1)
+            XCTAssertTrue(model.addDrink(first, at: first.timestamp))
+            XCTAssertTrue(model.addDrink(second, at: second.timestamp))
+            let id = try XCTUnwrap(model.activeSessionID)
+            try await confirmFirstSync(sync)
+            let original = await cloud.items
+            model.deleteDrink(id: second.id)
+            await sync.refreshInBackground()
+            await sync.refreshInBackground()
+            let before = try XCTUnwrap(store.loadData().sync)
+            XCTAssertNotNil(before.token)
+            XCTAssertTrue(before.pending.isEmpty)
+            try await cloud.deleteZone(for: TestCloud.first)
+            if restoredByPeer {
+                let target = JournalValue.paceTarget(1.5)
+                try await cloud.seed(Array(original.values) + [JournalRecord(key: target.key, revision: .legacy, value: target)])
+            }
+            await sync.refreshInBackground()
+            XCTAssertNotNil(sync.recoveryToConfirm)
+            XCTAssertEqual(sync.diagnostics.retryCount, 0)
+            let reads = await cloud.reads
+            await sync.refreshInBackground()
+            let pausedReads = await cloud.reads
+            XCTAssertEqual(pausedReads, reads)
+
+            try store.update { $0.profile = UserProfile(name: "Offline") }
+            let local = try store.loadData()
+            XCTAssertEqual(local.sync?.token, before.token)
+            let reopened = JournalSyncController(store: store, cloud: cloud)
+            reopened.retryNow()
+            await reopened.refreshInBackground()
+            XCTAssertEqual(try store.loadData(), local)
+            let exists = await cloud.hasZone
+            XCTAssertEqual(exists, restoredByPeer)
+            reopened.confirmRecovery(try XCTUnwrap(reopened.recoveryToConfirm))
+            await reopened.refreshInBackground()
+
+            let offsets = await cloud.offsets
+            XCTAssertEqual(offsets.last, 0)
+            let recovered = try store.loadData()
+            XCTAssertFalse(reopened.needsAttention)
+            XCTAssertNil(reopened.recoveryToConfirm)
+            XCTAssertNil(recovered.sync?.needsZoneRecovery)
+            XCTAssertNotEqual(recovered.sync?.zoneGeneration, before.zoneGeneration)
+            XCTAssertEqual(recovered.sync?.pending.count, 0)
+            XCTAssertEqual(recovered.drinks, [first])
+            XCTAssertEqual(recovered.paceTarget, restoredByPeer ? 1.5 : nil)
+            let marker = await cloud.marker
+            XCTAssertNil(marker)
+            let items = await cloud.items
+            XCTAssertEqual(items.compactMapValues(\.value), recovered.journalValues)
+            XCTAssertEqual(items[JournalValue.drink(id, second).key]?.revision.deleted, true)
+            for (key, revision) in try XCTUnwrap(local.sync).versions {
+                XCTAssertEqual(items[key]?.revision, revision)
+            }
+        }
+    }
+
+    @MainActor func testRecoveryCannotOverrideRemovalWhileDialogIsOpen() async throws {
+        let cloud = TestCloud(), store = device()
+        try store.update { $0.paceTarget = 1 }
+        let sync = JournalSyncController(store: store, cloud: cloud)
+        try await confirmFirstSync(sync)
+        try await cloud.deleteZone(for: TestCloud.first)
+        await sync.refreshInBackground()
+        let identity = try XCTUnwrap(sync.recoveryToConfirm)
+        let completed = try await cloud.remove(for: TestCloud.first)
+        sync.confirmRecovery(identity)
+        await sync.refreshInBackground()
+        XCTAssertFalse(sync.enabled)
+        XCTAssertEqual(try store.loadData().sync?.removalID, completed)
+        let exists = await cloud.hasZone
+        XCTAssertFalse(exists)
+    }
+
+    @MainActor func testRecoveryRechecksIdentityAndKeepsTheCompletedRemovalID() async throws {
+        let cloud = TestCloud(), store = device()
+        let sync = JournalSyncController(store: store, cloud: cloud)
+        try store.update { $0.paceTarget = 2 }
+        try await confirmFirstSync(sync)
+        try await confirmRemoval(sync)
+        let removalID = try XCTUnwrap(store.loadData().sync?.removalID)
+        sync.setEnabled(true)
+        await sync.refreshInBackground()
+        let zone = JournalAccess(account: "first", removalID: removalID)
+        try await cloud.deleteZone(for: zone)
+        await sync.refreshInBackground()
+        let identity = try XCTUnwrap(sync.recoveryToConfirm)
+        let paused = try store.loadData()
+        await cloud.signIn(as: "first", token: "rotated")
+        sync.confirmRecovery(identity)
+        await sync.refreshInBackground()
+        XCTAssertEqual(try store.loadData(), paused)
+        XCTAssertNotNil(sync.identityToConfirm)
+        let exists = await cloud.hasZone
+        XCTAssertFalse(exists)
+
+        await cloud.signIn(as: "first")
+        sync.retryNow()
+        await sync.refreshInBackground()
+        sync.confirmRecovery(try XCTUnwrap(sync.recoveryToConfirm))
+        await sync.refreshInBackground()
+        let restored = try await cloud.zoneExists(for: zone)
+        let marker = await cloud.marker
+        XCTAssertTrue(restored)
+        XCTAssertEqual(marker, .completed(removalID))
+        XCTAssertEqual(try store.loadData().sync?.removalID, removalID)
+        XCTAssertEqual(try store.loadData().sync?.pending.count, 0)
     }
 
     @MainActor func testRemovalStopsTokenlessDeviceUntilExplicitReenablement() async throws {
@@ -710,8 +961,7 @@ final class JournalSyncTests: XCTestCase {
         await cloud.failNextPull(.unavailable)
         try await confirmFirstSync(JournalSyncController(store: b, cloud: cloud))
         XCTAssertNil(try b.loadData().sync?.token)
-        owner.removeFromCloud()
-        await owner.refreshInBackground()
+        try await confirmRemoval(owner)
         let removal = try XCTUnwrap(a.loadData().sync?.removalID)
 
         let interrupted = JournalSyncController(store: b, cloud: cloud)
@@ -732,8 +982,7 @@ final class JournalSyncTests: XCTestCase {
         let after = await cloud.items
         XCTAssertEqual(after.values.first?.value, .paceTarget(2))
         XCTAssertNotNil(try b.loadData().sync?.token)
-        owner.removeFromCloud()
-        await owner.refreshInBackground()
+        try await confirmRemoval(owner)
         await reopened.refreshInBackground()
         XCTAssertFalse(reopened.enabled)
         XCTAssertNotEqual(try b.loadData().sync?.removalID, removal)
@@ -752,8 +1001,7 @@ final class JournalSyncTests: XCTestCase {
             let pulls = await cloud.pulls
             let batches = await cloud.batches
             await cloud.interruptRemoval(at: step)
-            owner.removeFromCloud()
-            await owner.refreshInBackground()
+            try await confirmRemoval(owner)
             XCTAssertTrue(owner.needsAttention)
             XCTAssertNil(try a.loadData().sync?.removalID)
             let interrupted = await cloud.marker
@@ -774,8 +1022,7 @@ final class JournalSyncTests: XCTestCase {
             XCTAssertEqual(blockedPulls, pulls)
             XCTAssertEqual(blockedBatches, batches)
 
-            relaunched.removeFromCloud()
-            await relaunched.refreshInBackground()
+            try await confirmRemoval(relaunched)
             let id = try XCTUnwrap(b.loadData().sync?.removalID)
             let complete = await cloud.marker
             XCTAssertEqual(complete, .completed(id))
@@ -787,8 +1034,7 @@ final class JournalSyncTests: XCTestCase {
             await relaunched.refreshInBackground()
             // A late request from the old generation cannot delete the new one.
             try await cloud.deleteZone(for: TestCloud.first)
-            owner.removeFromCloud()
-            await owner.refreshInBackground()
+            try await confirmRemoval(owner)
             XCTAssertEqual(try a.loadData().sync?.removalID, id)
             XCTAssertTrue(owner.needsAttention)
             let restored = await cloud.items
@@ -828,8 +1074,7 @@ final class JournalSyncTests: XCTestCase {
             let before = try b.loadData()
             let state = try XCTUnwrap(before.sync)
             XCTAssertEqual(state.pending.count, 3)
-            owner.removeFromCloud()
-            await owner.refreshInBackground()
+            try await confirmRemoval(owner)
             if restoreOldCopyFirst {
                 owner.setEnabled(true)
                 await owner.refreshInBackground()
@@ -1034,19 +1279,19 @@ final class JournalSyncTests: XCTestCase {
         XCTAssertTrue(model.addDrink(local, at: local.timestamp))
         let localID = try XCTUnwrap(model.activeSessionID)
 
-        try await cloud.save([record(.session(incomingID, nil))], for: TestCloud.first)
+        try await cloud.seed([record(.session(incomingID, nil))])
         try await confirmFirstSync(JournalSyncController(store: receiver, cloud: cloud))
         XCTAssertEqual(try receiver.loadData().drinks, [local])
 
         let reopened = PersistenceManager(defaults: receiver.defaults)
         let sync = JournalSyncController(store: reopened, cloud: cloud)
-        try await cloud.save([record(.drink(incomingID, oldest))], for: TestCloud.first)
+        try await cloud.seed([record(.drink(incomingID, oldest))])
         await sync.refreshInBackground()
         let partial = try reopened.loadData()
         XCTAssertEqual(partial.activeSessionID, incomingID)
         XCTAssertEqual(partial.sessions.map(\.id), [localID])
 
-        try await cloud.save([record(.drink(incomingID, newest))], for: TestCloud.first)
+        try await cloud.seed([record(.drink(incomingID, newest))])
         await sync.refreshInBackground()
         let result = try reopened.loadData()
         XCTAssertEqual(result.drinks, [oldest, newest])
@@ -1158,7 +1403,7 @@ final class JournalSyncTests: XCTestCase {
         let child = JournalValue.drink(id, entry)
         let parent = JournalValue.session(id, nil)
         let records = [target, child, parent].map { JournalRecord(key: $0.key, revision: .legacy, value: $0) }
-        try await cloud.save(records, for: TestCloud.first)
+        try await cloud.seed(records)
         await cloud.paginate(limit: 1, interruptAt: 2)
         try store.update { $0.profile = UserProfile(name: "Local") }
         let first = JournalSyncController(store: store, cloud: cloud)

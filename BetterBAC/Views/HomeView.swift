@@ -1,6 +1,12 @@
 import SwiftUI
 
 struct HomeView: View {
+    private struct DrinkSelection: Identifiable {
+        let drink: Drink
+        let sessionID: UUID
+        var id: UUID { drink.id }
+    }
+
     @ObservedObject var sessionViewModel: SessionViewModel
     @ObservedObject private var purchaseManager = PurchaseManager.shared
     @ObservedObject private var adConsent = AdConsentManager.shared
@@ -11,9 +17,10 @@ struct HomeView: View {
     @State private var showingAddDrink = false
     @State private var showingClearConfirmation = false
     @State private var sessionToClear: UUID?
-    @State private var editingDrink: Drink?
-    @State private var deletingDrink: Drink?
+    @State private var editingDrink: DrinkSelection?
+    @State private var deletingDrink: DrinkSelection?
     @State private var showingDeleteConfirmation = false
+    @State private var showingLogConflict = false
     @State private var showingMetricHelp = false
     @State private var scrollAnchor: String?
 
@@ -48,9 +55,13 @@ struct HomeView: View {
                     }
                     AdaptiveColumnsLayout(expanded: layout.usesColumns && !sessionViewModel.drinks.isEmpty, footerIndex: 1, layoutDirection: layoutDirection) {
                         VStack(spacing: AppLayout.sectionSpacing) {
-                            if !sessionViewModel.drinks.isEmpty {
+                            if let sessionID = sessionViewModel.activeSessionID {
                                 SessionInsightsView(dataPoints: sessionViewModel.graphData, breakdown: sessionViewModel.drinkBreakdown)
-                                Button { sessionViewModel.endSession() } label: {
+                                Button {
+                                    if !sessionViewModel.endSession(sessionID: sessionID) {
+                                        showingLogConflict = sessionViewModel.storageError == nil
+                                    }
+                                } label: {
                                     Label("End & Save", systemImage: "checkmark.circle")
                                         .frame(minHeight: 44).contentShape(Rectangle())
                                 }
@@ -74,10 +85,20 @@ struct HomeView: View {
             .navigationTitle("Pourtime")
             .toolbar { addDrinkToolbar }
             .sheet(isPresented: $showingAddDrink) { AddDrinkView(viewModel: sessionViewModel) }
-            .sheet(item: $editingDrink) { AddDrinkView(viewModel: sessionViewModel, drink: $0) }
+            .sheet(item: $editingDrink) { selection in
+                AddDrinkView(viewModel: sessionViewModel, drink: selection.drink, sessionID: selection.sessionID)
+            }
             .sheet(isPresented: $showingMetricHelp) { MetricHelpView() }
-            .confirmationDialog("Delete This Drink?", isPresented: $showingDeleteConfirmation, titleVisibility: .visible) {
-                Button("Delete Drink", role: .destructive, action: deleteSelectedDrink)
+            .confirmationDialog("Delete This Drink?", isPresented: $showingDeleteConfirmation,
+                                titleVisibility: .visible, presenting: deletingDrink) { selection in
+                Button("Delete Drink", role: .destructive) {
+                    if !sessionViewModel.deleteDrink(selection.drink, sessionID: selection.sessionID) {
+                        showingLogConflict = sessionViewModel.storageError == nil
+                    }
+                }
+            }
+            .alert("Your log changed", isPresented: $showingLogConflict) { } message: {
+                Text("This action was canceled. Review your latest entries and try again.")
             }
         }
     }
@@ -125,15 +146,16 @@ struct HomeView: View {
                 ContentUnavailableView("No drinks logged yet", systemImage: "wineglass",
                                        description: Text("Use Add Drink to start your log."))
                     .id("home.empty")
-            } else {
+            } else if let sessionID = sessionViewModel.activeSessionID {
                 ForEach(sessionViewModel.drinks.reversed()) { drink in
-                    Button { editingDrink = drink } label: { DrinkRowView(drink: drink) }
+                    let selection = DrinkSelection(drink: drink, sessionID: sessionID)
+                    Button { editingDrink = selection } label: { DrinkRowView(drink: drink) }
                         .buttonStyle(.plain)
                         .accessibilityHint("Edit this drink or its consumption time")
                         .contextMenu {
-                            Button("Edit Drink", systemImage: "pencil") { editingDrink = drink }
+                            Button("Edit Drink", systemImage: "pencil") { editingDrink = selection }
                             Button("Delete Drink", systemImage: "trash", role: .destructive) {
-                                deletingDrink = drink
+                                deletingDrink = selection
                                 showingDeleteConfirmation = true
                             }
                         }
@@ -149,10 +171,5 @@ struct HomeView: View {
 
     private func dismissHydrationNudge() {
         withAnimation(reduceMotion ? nil : .easeOut) { sessionViewModel.dismissHydrationNudge() }
-    }
-
-    private func deleteSelectedDrink() {
-        if let drink = deletingDrink { sessionViewModel.deleteDrink(id: drink.id) }
-        deletingDrink = nil
     }
 }
