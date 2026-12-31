@@ -8,17 +8,46 @@ struct JournalChanges {
     let moreComing: Bool
 }
 
+struct JournalIdentity: Equatable {
+    let observed: Data
+    let account: String
+}
+
+enum JournalRemoval: Codable, Equatable {
+    case pending(id: UUID, previous: UUID?)
+    case completed(UUID)
+
+    static func decode(_ bytes: Data) throws -> Self {
+        let decoder = JSONDecoder()
+        // A bare UUID from the earlier protocol was written *before* the
+        // delete. Only a confirmed retry can certify that zone is gone.
+        if let id = try? decoder.decode(UUID.self, from: bytes) {
+            return .pending(id: id, previous: nil)
+        }
+        return try decoder.decode(Self.self, from: bytes)
+    }
+}
+
 struct JournalAccess {
     let account: String
     let removalID: UUID?
 
-    func checkRemoval(_ current: UUID?) throws {
-        guard current == removalID else { throw SyncFailure.zoneRemoved(current) }
+    // A delayed delete or write must never address a restored journal.
+    var zoneName: String { "PourTimeJournal" + (removalID.map { "-\($0.uuidString)" } ?? "") }
+
+    func checkRemoval(_ marker: JournalRemoval?) throws {
+        switch marker {
+        case .pending: throw SyncFailure.removalPending
+        case .completed(let id):
+            guard id == removalID else { throw SyncFailure.zoneRemoved(id) }
+        case nil:
+            guard removalID == nil else { throw PersistenceError.verificationFailed }
+        }
     }
 }
 
 enum SyncFailure: Error {
-    case unavailable, differentAccount, identityChanged(Data), zoneRemoved(UUID?)
+    case unavailable, differentAccount, identityChanged(JournalIdentity), removalPending, zoneRemoved(UUID)
     case temporary(code: Int, retryAfter: TimeInterval? = nil)
     case permanent(code: Int, message: String)
 }
@@ -28,7 +57,37 @@ protocol JournalCloud {
     func account(for identity: Data) async throws -> String
     func changes(for access: JournalAccess, since token: Data?) async throws -> JournalChanges
     func save(_ records: [JournalRecord], for access: JournalAccess) async throws
-    func remove(for account: String) async throws -> UUID
+    func removal(for account: String) async throws -> JournalRemoval?
+    func replaceRemoval(_ expected: JournalRemoval?, with marker: JournalRemoval, for account: String) async throws
+    func deleteZone(for access: JournalAccess) async throws
+    func zoneExists(for access: JournalAccess) async throws -> Bool
+}
+
+extension JournalCloud {
+    /// Only reached from the destructive confirmation. Both marker transitions
+    /// use compare-and-swap. A failed step leaves peers blocked until a retry.
+    func remove(for original: JournalAccess) async throws -> UUID {
+        let account = original.account
+        let current = try await removal(for: account)
+        // A previous attempt may have completed while its response was lost.
+        // Never aim that retry at a newly restored journal.
+        let access: JournalAccess
+        if case .pending(_, let previous) = current {
+            access = JournalAccess(account: account, removalID: previous)
+        } else {
+            try original.checkRemoval(current)
+            access = original
+        }
+        let id = UUID()
+        let pending = JournalRemoval.pending(id: id, previous: access.removalID)
+        try await replaceRemoval(current, with: pending, for: account)
+        try Task.checkCancellation()
+        try await deleteZone(for: access)
+        guard try await zoneExists(for: access) == false else { throw PersistenceError.verificationFailed }
+        try Task.checkCancellation()
+        try await replaceRemoval(pending, with: .completed(id), for: account)
+        return id
+    }
 }
 
 struct SyncDiagnostics: Codable {
@@ -46,7 +105,7 @@ final class JournalSyncController: ObservableObject {
     @Published private(set) var status: String
     @Published private(set) var checkingFirstLaunch: Bool
     @Published private(set) var needsAttention = false
-    @Published private(set) var identityToConfirm: Data?
+    @Published private(set) var identityToConfirm: JournalIdentity?
     @Published private(set) var migrating = false
     @Published private(set) var removing = false
     @Published private(set) var diagnostics: SyncDiagnostics
@@ -70,6 +129,7 @@ final class JournalSyncController: ObservableObject {
         self.enabled = enabled
         let local = try? store.loadExistingData()
         checkingFirstLaunch = enabled && local?.sync?.token == nil && local?.profile == nil &&
+            local?.paceTarget == nil && store.paceTarget == nil && store.defaults.data(forKey: "userProfile") == nil &&
             local?.sessions.isEmpty != false && local?.drinks.isEmpty != false &&
             store.defaults.data(forKey: "drinks") == nil && store.defaults.data(forKey: "drinkingSessions") == nil
         status = enabled ? "Checking iCloud…" : "Off"
@@ -123,7 +183,7 @@ final class JournalSyncController: ObservableObject {
         failures = 0
     }
 
-    func confirmIdentity(_ identity: Data) {
+    func confirmIdentity(_ identity: JournalIdentity) {
         guard identity == identityToConfirm, enabled, work == nil else { return }
         cancel()
         requestSync(confirmedIdentity: identity)
@@ -131,7 +191,7 @@ final class JournalSyncController: ObservableObject {
 
     func requestSync() { requestSync(confirmedIdentity: nil) }
 
-    private func requestSync(confirmedIdentity: Data?) {
+    private func requestSync(confirmedIdentity: JournalIdentity?) {
         guard enabled, work == nil, retry == nil, !requiresManualRetry else { return }
         work = Task {
             await synchronize(confirmedIdentity: confirmedIdentity)
@@ -143,6 +203,11 @@ final class JournalSyncController: ObservableObject {
         guard !Task.isCancelled else { return }
         requestSync()
         guard let work else { return }
+        if removing {
+            // Expiration of an unrelated refresh must not cancel a confirmed removal.
+            await work.value
+            return
+        }
         await withTaskCancellationHandler {
             await work.value
             if self.work?.isCancelled == true {
@@ -154,31 +219,45 @@ final class JournalSyncController: ObservableObject {
         }
     }
 
-    private func checkedAccount(confirmedIdentity: Data? = nil) async throws -> (JournalAccess, Data?) {
+    private func checkedAccount(confirmedIdentity: JournalIdentity? = nil,
+                                forRemoval: Bool = false) async throws -> (JournalAccess, Data?) {
         try Task.checkCancellation()
         let observed = try await cloud.observedIdentity()
         try Task.checkCancellation()
         // Account status and userRecordID can fail offline. Pin the local
         // identity before either call, including on the first migration.
-        let pinned = try store.checkpoint { current in
-            if current.sync?.identity == nil { current.sync?.identity = observed }
+        try store.checkpoint { current in
+            if current.sync?.account == nil && current.sync?.identity == nil { current.sync?.identity = observed }
         }
-        let mismatch = pinned.sync?.identity != observed && confirmedIdentity != observed
-        if mismatch && pinned.sync?.account == nil { throw SyncFailure.identityChanged(observed) }
         let account = try await cloud.account(for: observed)
         try Task.checkCancellation()
         let data = try store.checkpoint { current in
-            if let previous = current.sync?.account, previous != account {
-                throw SyncFailure.differentAccount
+            guard let state = current.sync else { throw PersistenceError.invalidRecords }
+            if let previous = state.account, previous != account { throw SyncFailure.differentAccount }
+            // A removal is scoped to its account even before the first sync.
+            // Confirming it never authorizes a future upload.
+            if state.account == nil && state.unboundRemovalAccount != account {
+                current.sync?.removalID = nil
             }
-            if mismatch { throw SyncFailure.identityChanged(observed) }
+            if forRemoval {
+                if state.account == nil { current.sync?.unboundRemovalAccount = account }
+                return
+            }
+            // Observation alone is not ownership. Check again after lookup
+            // in case a local edit arrived while the device was offline.
+            let unbound = state.account == nil && (!state.versions.isEmpty || !current.journalValues.isEmpty)
+            let identity = JournalIdentity(observed: observed, account: account)
+            if (unbound || state.identity != observed) && confirmedIdentity != identity {
+                throw SyncFailure.identityChanged(identity)
+            }
             current.sync?.identity = observed
             current.sync?.account = account
+            current.sync?.unboundRemovalAccount = nil
         }
         return (JournalAccess(account: account, removalID: data.sync?.removalID), data.sync?.token)
     }
 
-    private func synchronize(confirmedIdentity: Data?) async {
+    private func synchronize(confirmedIdentity: JournalIdentity?) async {
         guard !Task.isCancelled else { return }
         let started = Date()
         var phase = "account"
@@ -195,7 +274,7 @@ final class JournalSyncController: ObservableObject {
                 let page = try await cloud.changes(for: access, since: cursor)
                 try Task.checkCancellation()
                 data = try store.checkpoint { current in
-                    try current.merge(page.records, token: page.token, at: Date(), moreComing: page.moreComing)
+                    try current.merge(page.records, token: page.token, moreComing: page.moreComing)
                 }
                 received += page.records.count
                 if !page.records.isEmpty { journalChanged += 1 }
@@ -248,15 +327,19 @@ final class JournalSyncController: ObservableObject {
         status = "Removing iCloud data…"
         work = Task {
             do {
-                let (access, _) = try await checkedAccount()
-                let removalID = try await cloud.remove(for: access.account)
+                let (access, _) = try await checkedAccount(forRemoval: true)
+                let removalID = try await cloud.remove(for: access)
                 try Task.checkCancellation()
                 try resetCloudState(removalID: removalID)
                 status = "Off · iCloud data removed"
             } catch {
                 guard !Task.isCancelled else { return }
                 handle(error, phase: "remove")
-                status = "Couldn’t confirm removal. Check iCloud and try removing again."
+                if case .zoneRemoved = error as? SyncFailure {
+                    status = "The previous journal was removed. Confirm again to remove the current iCloud journal."
+                } else {
+                    status = "Couldn’t confirm removal. Check iCloud and try removing again."
+                }
             }
             saveDiagnostics()
             removing = false
@@ -264,14 +347,9 @@ final class JournalSyncController: ObservableObject {
         }
     }
 
-    private func resetCloudState(removalID: UUID?) throws {
-        try store.checkpoint { data in
-            var reset = JournalSyncState(values: data.journalValues, account: data.sync?.account)
-            reset.identity = data.sync?.identity
-            reset.competingSessions = data.sync?.competingSessions
-            reset.removalID = removalID
-            data.sync = reset
-        }
+    private func resetCloudState(removalID: UUID) throws {
+        try store.checkpoint { try $0.prepareForNewZone(removalID) }
+        journalChanged += 1
         diagnostics = SyncDiagnostics()
     }
 
@@ -289,13 +367,18 @@ final class JournalSyncController: ObservableObject {
             status = "Sync paused. Sign in to the original iCloud account."
         case .identityChanged(let identity):
             identityToConfirm = identity
-            status = "Sync paused. Confirm the iCloud account in Settings or sign back in to the original account."
+            requiresManualRetry = true
+            status = "Sync paused. Confirm your iCloud account in Profile → Settings before syncing this journal."
+        case .removalPending:
+            enabled = false
+            store.defaults.set(false, forKey: enabledKey)
+            status = "Removal hasn’t finished. Your local log is safe. Confirm removal again to finish."
         case .zoneRemoved(let removalID):
             enabled = false
             store.defaults.set(false, forKey: enabledKey)
             do {
                 try resetCloudState(removalID: removalID)
-                status = "iCloud data was removed. Your local log is safe. Turn sync back on to upload it again."
+                status = "The previous iCloud journal was removed. Turn sync back on to merge your local copy."
             } catch {
                 status = "Sync paused. Retry loading your local log."
             }

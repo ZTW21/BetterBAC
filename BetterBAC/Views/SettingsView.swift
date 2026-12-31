@@ -124,7 +124,7 @@ struct SettingsView: View {
 private struct CloudSettingsSection: View {
     @ObservedObject var sync: JournalSyncController
     @State private var confirmingRemoval = false
-    @State private var confirmingIdentity: Data?
+    @State private var confirmingIdentity: JournalIdentity?
 
     var body: some View {
         Section {
@@ -138,7 +138,7 @@ private struct CloudSettingsSection: View {
                         titleVisibility: .visible, presenting: confirmingIdentity) { observed in
                         Button("Sync with This Account") { sync.confirmIdentity(observed) }
                     } message: { _ in
-                        Text("The iCloud account on this device changed. Sync can upload your local logs, history, pace target and optional profile to the current account.")
+                        Text("Sync can upload your local logs, history, pace target, name and photo to the iCloud account signed in on this device. Confirm only if this is your account.")
                     }
             } else if sync.enabled && sync.needsAttention {
                 Button("Retry Sync", action: sync.retryNow)

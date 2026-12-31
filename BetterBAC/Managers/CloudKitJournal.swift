@@ -1,12 +1,13 @@
 import CloudKit
 import Foundation
 
-/// One private, app-specific zone gives us incremental reads, atomic batches
-/// and a way to remove the journal without touching any other iCloud data.
+private extension JournalAccess {
+    var zone: CKRecordZone.ID { CKRecordZone.ID(zoneName: zoneName, ownerName: CKCurrentUserDefaultName) }
+}
+
 actor CloudKitJournal: JournalCloud {
-    private let zone = CKRecordZone.ID(zoneName: "PourTimeJournal", ownerName: CKCurrentUserDefaultName)
-    // The private default zone survives deletion of the journal. This record
-    // holds only a random removal ID, never journal content.
+    // The private default zone survives journal removal. Only the removal
+    // phase and generation IDs live here, never journal content.
     private let removalMarker = CKRecord.ID(recordName: "PourTimeJournalRemoval")
     private lazy var container = CKContainer.default()
     private var database: CKDatabase { container.privateCloudDatabase }
@@ -62,34 +63,47 @@ actor CloudKitJournal: JournalCloud {
         }
     }
 
-    private func verify(_ access: JournalAccess) async throws {
-        try await verify(access.account)
-        let record = try await marker()
-        try checkIdentity()
-        let removalID = try record.map { marker -> UUID in
-            guard let bytes = marker["payload"] as? Data else { throw PersistenceError.invalidRecords }
-            return try JSONDecoder().decode(UUID.self, from: bytes)
+    private func decodeMarker(_ record: CKRecord) throws -> JournalRemoval {
+        guard record.recordType == "JournalItem", let bytes = record["payload"] as? Data else {
+            throw PersistenceError.invalidRecords
         }
-        try access.checkRemoval(removalID)
+        return try JournalRemoval.decode(bytes)
+    }
+
+    func removal(for account: String) async throws -> JournalRemoval? {
+        try await perform {
+            try await verify(account)
+            let record = try await marker()
+            try checkIdentity()
+            return try record.map(decodeMarker)
+        }
+    }
+
+    private func verify(_ access: JournalAccess) async throws {
+        let current = try await removal(for: access.account)
+        try access.checkRemoval(current)
     }
 
     func changes(for access: JournalAccess, since token: Data?) async throws -> JournalChanges {
         try await perform {
             try await verify(access)
             if token == nil {
-                _ = try await database.save(CKRecordZone(zoneID: zone))
+                _ = try await database.save(CKRecordZone(zoneID: access.zone))
                 try await verify(access)
             }
             let cursor = token.flatMap { try? NSKeyedUnarchiver.unarchivedObject(ofClass: CKServerChangeToken.self, from: $0) }
+            let page: JournalChanges
             do {
-                return try await readChanges(from: cursor)
+                page = try await readChanges(in: access.zone, from: cursor)
             } catch let error as CKError where error.code == .changeTokenExpired {
-                return try await readChanges(from: nil)
+                page = try await readChanges(in: access.zone, from: nil)
             }
+            try await verify(access)
+            return page
         }
     }
 
-    private func readChanges(from cursor: CKServerChangeToken?) async throws -> JournalChanges {
+    private func readChanges(in zone: CKRecordZone.ID, from cursor: CKServerChangeToken?) async throws -> JournalChanges {
         try checkIdentity()
         let page = try await database.recordZoneChanges(inZoneWith: zone, since: cursor, resultsLimit: 200)
         try checkIdentity()
@@ -99,8 +113,9 @@ actor CloudKitJournal: JournalCloud {
         }
         for deletion in page.deletions {
             let key = deletion.recordID.recordName
-            let revision = JournalRevision(time: Date(), nonce: UUID(), deleted: true)
-            records[key] = JournalRecord(key: key, revision: revision, value: nil)
+            // Pour Time writes versioned tombstones. A raw CloudKit deletion
+            // carries no edit time, so replay must never use the receiver's clock.
+            records[key] = JournalRecord(key: key, revision: .legacyDeletion, value: nil)
         }
         let token = try NSKeyedArchiver.archivedData(withRootObject: page.changeToken, requiringSecureCoding: true)
         return JournalChanges(records: Array(records.values), token: token, moreComing: page.moreComing)
@@ -110,8 +125,9 @@ actor CloudKitJournal: JournalCloud {
         try await perform {
             try await verify(access)
             let changes = Dictionary(uniqueKeysWithValues: records.map { ($0.key, $0) })
+            let liveParents = Set(records.filter { !$0.revision.deleted }.compactMap(\.parentKey))
             let keys = Set(changes.keys).union(records.compactMap(\.parentKey))
-            let ids = keys.map { CKRecord.ID(recordName: $0, zoneID: zone) }
+            let ids = keys.map { CKRecord.ID(recordName: $0, zoneID: access.zone) }
             let existing = try await database.records(for: ids)
             try checkIdentity()
             var writes: [CKRecord] = []
@@ -124,9 +140,13 @@ actor CloudKitJournal: JournalCloud {
                 do {
                     let fetched = try result.get()
                     let server = try decode(fetched)
+                    if server.revision.deleted && liveParents.contains(id.recordName) {
+                        // A clear raced the pull. Merge it before sending another child.
+                        throw SyncFailure.temporary(code: CKError.Code.serverRecordChanged.rawValue)
+                    }
                     if let edit = changes[id.recordName], server.revision != edit.revision || server.value != edit.value {
                         // A peer wrote since our pull. Re-pull before accepting its version.
-                        guard server.revision < edit.revision else {
+                        guard server.revision.precedes(edit.revision, for: edit.key) else {
                             throw SyncFailure.temporary(code: CKError.Code.serverRecordChanged.rawValue)
                         }
                         item = edit
@@ -173,6 +193,7 @@ actor CloudKitJournal: JournalCloud {
                 catch let error as CKError where error.code == .batchRequestFailed { batchError = error }
             }
             if let batchError { throw batchError }
+            try await verify(access)
         }
     }
 
@@ -195,23 +216,44 @@ actor CloudKitJournal: JournalCloud {
         return item
     }
 
-    func remove(for account: String) async throws -> UUID {
+    func replaceRemoval(_ expected: JournalRemoval?, with next: JournalRemoval, for account: String) async throws {
         try await perform {
             try await verify(account)
-            let removalID = UUID()
-            let record = try await marker() ?? CKRecord(recordType: "JournalItem", recordID: removalMarker)
+            let existing = try await marker()
             try checkIdentity()
+            guard try existing.map(decodeMarker) == expected else { throw PersistenceError.verificationFailed }
+            let record = existing ?? CKRecord(recordType: "JournalItem", recordID: removalMarker)
             record["modelVersion"] = NSNumber(value: JournalRecord.modelVersion)
-            record["payload"] = try JSONEncoder().encode(removalID) as NSData
-            _ = try await database.save(record)
-            try await verify(account)
+            record["payload"] = try JSONEncoder().encode(next) as NSData
+            // The default zone does not support atomic multi-record writes.
+            // The fetched record's change tag protects this single transition.
+            let result = try await database.modifyRecords(saving: [record], deleting: [],
+                                                          savePolicy: .ifServerRecordUnchanged, atomically: false)
+            try checkIdentity()
+            guard let saved = result.saveResults[removalMarker],
+                  try decodeMarker(saved.get()) == next else { throw PersistenceError.verificationFailed }
+        }
+    }
+
+    func deleteZone(for access: JournalAccess) async throws {
+        try await perform {
+            try await verify(access.account)
             do {
-                _ = try await database.deleteRecordZone(withID: zone)
+                _ = try await database.deleteRecordZone(withID: access.zone)
             } catch let error as CKError where [.zoneNotFound, .userDeletedZone].contains(error.code) {
-                // The requested state already holds.
+                // A confirmed retry may follow an interrupted completion write.
+                // The caller still verifies absence independently.
             }
             try checkIdentity()
-            return removalID
+        }
+    }
+
+    func zoneExists(for access: JournalAccess) async throws -> Bool {
+        try await perform {
+            try await verify(access.account)
+            let zones = try await database.allRecordZones()
+            try checkIdentity()
+            return zones.contains { $0.zoneID.zoneName == access.zoneName }
         }
     }
 
@@ -227,7 +269,8 @@ actor CloudKitJournal: JournalCloud {
             case .notAuthenticated:
                 throw SyncFailure.unavailable
             case .zoneNotFound, .userDeletedZone:
-                throw SyncFailure.zoneRemoved(nil)
+                // Only a completed marker can certify removal.
+                throw SyncFailure.temporary(code: code)
             case .networkUnavailable, .networkFailure, .requestRateLimited, .serviceUnavailable,
                  .zoneBusy, .serverRecordChanged, .batchRequestFailed, .serverResponseLost,
                  .accountTemporarilyUnavailable, .operationCancelled:

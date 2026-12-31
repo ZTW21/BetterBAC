@@ -106,7 +106,7 @@ struct AddDrinkView: View {
     }
     private func saveDrink() {
         guard isValidInput, let draft else { return }
-        let saved = existingDrink == nil ? viewModel.addDrink(draft) : viewModel.updateDrink(draft)
+        let saved = existingDrink == nil ? viewModel.addDrink(draft) : viewModel.updateDrink(draft, replacing: existingDrink)
         if saved { dismiss() }
     }
     private static func inputText(_ value: Double) -> String {
