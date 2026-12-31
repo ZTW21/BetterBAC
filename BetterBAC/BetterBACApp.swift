@@ -1,4 +1,5 @@
 import SwiftUI
+import BackgroundTasks
 
 @main
 struct BetterBACApp: App {
@@ -22,6 +23,9 @@ struct BetterBACApp: App {
             .task(id: hasAcceptedIntroduction) {
                 if scenePhase == .active && hasAcceptedIntroduction { await AdConsentManager.shared.prepare() }
             }
+        }
+        .backgroundTask(.appRefresh(SessionActivityManager.refreshID)) {
+            await SessionActivityManager.shared.backgroundRefresh()
         }
     }
 

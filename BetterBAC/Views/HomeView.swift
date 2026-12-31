@@ -31,8 +31,12 @@ struct HomeView: View {
                         }
                     }
                     SessionStatsGrid(metrics: sessionViewModel.metrics).id("home.summary")
+                    if let session = sessionViewModel.liveSession {
+                        BACSummary(reading: session.reading)
+                            .clipShape(.rect(cornerRadius: AppTheme.cardRadius))
+                    }
                     VStack(alignment: .leading, spacing: 4) {
-                        Text("Pace describes your logged consumption over time. It does not estimate BAC, impairment, or when you will be sober.")
+                        Text("Pace describes logged consumption. Manage optional BAC estimates and Live Activities in Profile → Settings.")
                             .font(.caption).foregroundStyle(.secondary)
                         Button { showingMetricHelp = true } label: {
                             Label("How pace works", systemImage: "info.circle")

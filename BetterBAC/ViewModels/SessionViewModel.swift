@@ -6,12 +6,14 @@ final class SessionViewModel: ObservableObject {
     @Published private(set) var drinks: [Drink] = []
     @Published private(set) var sessions: [DrinkingSession] = []
     @Published private(set) var metrics = SessionMetrics()
+    @Published private(set) var liveSession: LiveSession?
     @Published private(set) var evaluationTime: Date
     @Published private(set) var storageError: String?
     @Published private(set) var hydrationNudgeDismissedAtCount = 0
 
     private let persistence: PersistenceManager
     private var activeSessionID: UUID?
+    private var bacSettings: BACSettings?
     static let idleGap: TimeInterval = 8 * 3600
 
     init(persistence: PersistenceManager = .shared, at time: Date = Date()) {
@@ -30,13 +32,37 @@ final class SessionViewModel: ObservableObject {
     }
 
     func reload(at time: Date = Date()) {
-        do { apply(try persistence.loadData(), at: time) }
-        catch { storageError = "Unable to load your saved log. \(error.localizedDescription)" }
+        do {
+            var data = try persistence.loadData()
+            if let end = Self.expiration(of: data, at: time) {
+                data = try persistence.update { Self.archive(&$0, at: end) }
+            }
+            apply(data, at: time)
+        } catch {
+            bacSettings = nil
+            liveSession = nil
+            storageError = "Unable to refresh your saved log. \(error.localizedDescription)"
+        }
     }
 
     func refresh(at time: Date = Date()) {
+        if let liveSession, liveSession.reading.soberTime <= time {
+            // Recheck persisted inputs, including after a background refresh.
+            reload(at: time)
+            return
+        }
+        recalculate(at: time)
+    }
+
+    private func recalculate(at time: Date) {
         evaluationTime = time
         metrics = SessionMetricsCalculator.metrics(drinks: drinks, at: time)
+        guard let id = activeSessionID, let reading = bacSettings?.estimate(drinks: drinks, at: time),
+              reading.soberTime > time else {
+            liveSession = nil
+            return
+        }
+        liveSession = LiveSession(id: id, reading: reading)
     }
 
     func dismissHydrationNudge() { hydrationNudgeDismissedAtCount = drinks.count }
@@ -45,9 +71,13 @@ final class SessionViewModel: ObservableObject {
     func addDrink(_ drink: Drink, at time: Date = Date()) -> Bool {
         guard drink.isValid, drink.timestamp <= time else { return false }
         return mutate(at: time) { data in
-            guard !data.drinks.contains(where: { $0.id == drink.id }) else { return }
-            if let last = data.drinks.map(\.timestamp).max(), drink.timestamp > last,
-               drink.timestamp.timeIntervalSince(last) >= Self.idleGap {
+            guard !data.drinks.contains(where: { $0.id == drink.id }),
+                  !data.sessions.contains(where: { $0.drinks.contains(where: { $0.id == drink.id }) }) else { return }
+            if let end = Self.expiration(of: data, at: time) {
+                Self.archive(&data, at: end)
+            } else if let last = data.drinks.map(\.timestamp).max(),
+                      drink.timestamp.timeIntervalSince(last) >= Self.idleGap,
+                      data.profile?.bacSettings == nil || !data.drinks.contains(where: { $0.alcoholGrams > 0 }) {
                 Self.archive(&data, at: last)
             }
             if data.activeSessionID == nil { data.activeSessionID = UUID() }
@@ -85,6 +115,12 @@ final class SessionViewModel: ObservableObject {
         _ = mutate(at: evaluationTime) { $0.sessions.removeAll { $0.id == id } }
     }
 
+    private static func expiration(of data: StoredAppData, at time: Date) -> Date? {
+        guard let reading = data.profile?.bacSettings?.estimate(drinks: data.drinks, at: time),
+              reading.soberTime <= time, data.drinks.allSatisfy({ $0.timestamp <= time }) else { return nil }
+        return reading.soberTime
+    }
+
     private static func archive(_ data: inout StoredAppData, at time: Date) {
         guard let id = data.activeSessionID, let first = data.drinks.map(\.timestamp).min(),
               let last = data.drinks.map(\.timestamp).max() else { return }
@@ -97,7 +133,11 @@ final class SessionViewModel: ObservableObject {
     private func mutate(at time: Date, _ mutation: (inout StoredAppData) throws -> Void) -> Bool {
         do {
             let oldCount = drinks.count
-            apply(try persistence.update(mutation), at: time)
+            let saved = try persistence.update { data in
+                try mutation(&data)
+                if let end = Self.expiration(of: data, at: time) { Self.archive(&data, at: end) }
+            }
+            apply(saved, at: time)
             if drinks.count < oldCount { hydrationNudgeDismissedAtCount = min(hydrationNudgeDismissedAtCount, drinks.count) }
             return true
         } catch {
@@ -109,9 +149,10 @@ final class SessionViewModel: ObservableObject {
     private func apply(_ data: StoredAppData, at time: Date) {
         if activeSessionID != data.activeSessionID { hydrationNudgeDismissedAtCount = 0 }
         activeSessionID = data.activeSessionID
+        bacSettings = data.profile?.bacSettings
         drinks = data.drinks
         sessions = data.sessions.sorted { $0.startTime > $1.startTime }
         storageError = nil
-        refresh(at: time)
+        recalculate(at: time)
     }
 }

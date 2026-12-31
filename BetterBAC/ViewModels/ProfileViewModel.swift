@@ -27,6 +27,10 @@ final class ProfileViewModel: ObservableObject {
         }
     }
 
+    func saveBACSettings(_ settings: BACSettings?) {
+        _ = update { $0.bacSettings = settings }
+    }
+
     func updateProfilePicture(_ image: UIImage) {
         guard let bytes = image.jpegData(compressionQuality: 0.8) else { return }
         _ = update { $0.profilePictureData = bytes }

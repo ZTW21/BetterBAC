@@ -21,7 +21,7 @@ struct DisclaimerView: View {
                         .accessibilityHidden(true)
                     VStack(spacing: 12) {
                         Text("Welcome to Pourtime").font(.title2.bold())
-                        Text("Pourtime records drinks and their consumption times. Its live pace and past-hour totals describe your logged intake. They do not estimate BAC, impairment, or when you will be sober.\n\nNever use this app to determine whether it is safe to drive or operate machinery.")
+                        Text("Pourtime records drinks and their consumption times. Its live pace and past-hour totals describe your logged intake. Optional BAC and sober time estimates in Profile settings may be inaccurate and cannot determine impairment.\n\nNever use this app to determine whether it is safe to drive or operate machinery.")
                             .font(.subheadline)
                             .multilineTextAlignment(.center)
                             .foregroundStyle(.secondary)

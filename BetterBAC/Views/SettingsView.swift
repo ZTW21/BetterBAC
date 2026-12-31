@@ -1,4 +1,5 @@
 import SwiftUI
+import ActivityKit
 
 struct SettingsView: View {
     @ObservedObject var viewModel: ProfileViewModel
@@ -10,6 +11,8 @@ struct SettingsView: View {
     @State private var showingPurchaseSuccess = false
     @State private var showingDeleteConfirmation = false
     @State private var showingMetricHelp = false
+    @State private var kilograms = ""
+    @State private var distribution: BACSettings.Distribution?
 
     var body: some View {
         Form {
@@ -22,6 +25,7 @@ struct SettingsView: View {
                 if viewModel.profileImage != nil { Button("Remove Profile Photo", role: .destructive) { viewModel.removeProfilePicture() } }
             }
             if let error = viewModel.storageError { Section { Text(error).foregroundStyle(AppTheme.destructive) } }
+            estimateSettings
             Section("About your log") {
                 Button("How pace works") { showingMetricHelp = true }
                 Text("Drink logs, your optional name, and your profile photo are stored locally. Pourtime does not send these records to the advertising SDK.")
@@ -70,12 +74,57 @@ struct SettingsView: View {
             guard !loadedName else { return }
             loadedName = true
             name = viewModel.profile?.name ?? ""
+            loadEstimateSettings()
         }
+        .onChange(of: viewModel.profile?.bacSettings) { _, _ in loadEstimateSettings() }
         .sheet(isPresented: $showingMetricHelp) { MetricHelpView() }
         .alert("Profile Saved", isPresented: $showingSaveConfirmation) { }
         .alert("Ads Removed", isPresented: $showingPurchaseSuccess) { } message: { Text("Thank you for your support!") }
         .confirmationDialog("Delete Optional Profile?", isPresented: $showingDeleteConfirmation, titleVisibility: .visible) {
             Button("Delete Profile", role: .destructive) { viewModel.deleteProfile(); if viewModel.storageError == nil { name = "" } }
-        } message: { Text("This removes your name and photo. Your drink logs and saved sessions remain available.") }
+        } message: { Text("This removes your name, photo and estimate settings. Your drink logs and saved sessions remain available.") }
+    }
+
+    private var estimateSettings: some View {
+        Section("BAC estimates & Live Activity") {
+            Text("Optional. Show estimates on Home, the Lock Screen and Dynamic Island. Others may see them while your phone is locked. Pour Time stores your inputs locally.")
+            TextField("Body weight (kg)", text: $kilograms)
+                .keyboardType(.decimalPad)
+                .accessibilityLabel("Body weight in kilograms")
+            if !kilograms.isEmpty, !BACSettings.weightRange.contains(DrinkInputParser.number(kilograms) ?? 0) {
+                Text("Enter a weight between 20 and 500 kg.").foregroundStyle(AppTheme.destructive)
+            }
+            Picker("Widmark factor", selection: $distribution) {
+                Text("Select").tag(BACSettings.Distribution?.none)
+                Text("Female (0.55)").tag(Optional(BACSettings.Distribution.female))
+                Text("Male (0.68)").tag(Optional(BACSettings.Distribution.male))
+            }
+            Text("This model assumes immediate absorption and a drop of 0.015 percentage points per hour. Actual BAC and sober time can differ significantly. Never use these estimates to decide whether to drive.")
+            Text("Enabling estimates automatically saves the current and future logs with alcohol at estimated zero. Background updates can be delayed.")
+            if !ActivityAuthorizationInfo().areActivitiesEnabled {
+                Text("Live Activities are unavailable or disabled in iOS Settings. Estimates can still appear on Home.")
+            }
+            Button(viewModel.profile?.bacSettings == nil ? "Enable Estimates" : "Update Estimates") {
+                if let draft { viewModel.saveBACSettings(draft) }
+            }
+            .disabled(draft == nil || draft == viewModel.profile?.bacSettings)
+            if viewModel.profile?.bacSettings != nil {
+                Button("Turn Off & Remove Estimate Inputs", role: .destructive) {
+                    viewModel.saveBACSettings(nil)
+                }
+            }
+        }
+    }
+
+    private var draft: BACSettings? {
+        guard let weight = DrinkInputParser.number(kilograms), let distribution else { return nil }
+        let settings = BACSettings(kilograms: weight, distribution: distribution)
+        return settings.isValid ? settings : nil
+    }
+
+    private func loadEstimateSettings() {
+        let settings = viewModel.profile?.bacSettings
+        kilograms = settings.map { DrinkInputParser.text($0.kilograms) } ?? ""
+        distribution = settings?.distribution
     }
 }

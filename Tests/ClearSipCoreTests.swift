@@ -187,6 +187,142 @@ final class ClearSipCoreTests: XCTestCase {
         XCTAssertTrue(reopened.sessions.isEmpty)
     }
 
+    func testEstimateDistinguishesAlcoholFromPaceAndResetsAfterGaps() throws {
+        let settings = BACSettings(kilograms: 70, distribution: .male)
+        let shot = drink(now)
+        let old = drink(now.addingTimeInterval(-8 * 3600))
+        let entries = [shot, old, drink(now, abv: 0), drink(now.addingTimeInterval(4000))]
+        let initial = shot.alcoholGrams / (70_000 * 0.68) * 100
+        let later = now.addingTimeInterval(3600)
+        let reading = try XCTUnwrap(settings.estimate(drinks: entries, at: later))
+        XCTAssertEqual(reading.percent, initial - 0.015, accuracy: 0.000001)
+        XCTAssertEqual(reading.soberTime.timeIntervalSince(now), initial / 0.015 * 3600, accuracy: 0.001)
+        let jump = reading.history.filter { $0.time == now }
+        XCTAssertEqual(jump.count, 2)
+        XCTAssertEqual(jump.first?.percent, 0)
+        XCTAssertEqual(try XCTUnwrap(jump.last).percent, initial, accuracy: 0.000001)
+        XCTAssertNil(settings.estimate(drinks: [drink(now, abv: 0)], at: now))
+        XCTAssertNil(BACSettings(kilograms: 0, distribution: .male).estimate(drinks: [shot], at: now))
+    }
+
+    func testReadingBandsAndNoPrematureZero() {
+        func reading(_ remaining: TimeInterval) -> BACReading {
+            BACReading(asOf: now, soberTime: now.addingTimeInterval(remaining), history: [])
+        }
+        XCTAssertEqual(reading(0).displayPercent, 0)
+        XCTAssertEqual(reading(1).displayPercent, 0.001)
+        XCTAssertEqual(reading(1).nextRefresh, reading(1).soberTime)
+        let next = reading(3600).nextRefresh
+        XCTAssertGreaterThan(next, now)
+        XCTAssertEqual(reading(3600 - next.timeIntervalSince(now)).displayPercent, 0.014)
+        XCTAssertEqual(reading(3600).band, .low)
+        XCTAssertEqual(reading(12000).band, .medium)
+        XCTAssertEqual(reading(19200).band, .high)
+    }
+
+    func testLongLogFitsActivityBudgetWithoutLosingIntake() throws {
+        let settings = BACSettings(kilograms: 60, distribution: .female)
+        let entries = (0..<100).map { _ in drink(now) }
+        let reading = try XCTUnwrap(settings.estimate(drinks: entries, at: now))
+        XCTAssertEqual(reading.percent, entries[0].alcoholGrams * 100 / (60_000 * 0.55) * 100, accuracy: 0.000001)
+        XCTAssertLessThan(try JSONEncoder().encode(reading).count, 4000)
+        let spaced = (0..<100).map { drink(now.addingTimeInterval(-Double($0) * 24 * 3600)) }
+        let history = try XCTUnwrap(settings.estimate(drinks: spaced, at: now))
+        XCTAssertLessThan(try JSONEncoder().encode(history).count, 4000)
+    }
+
+    @MainActor func testLiveSessionTracksEditsAndManualEnd() async throws {
+        let (store, defaults, suite) = isolatedStore()
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let model = SessionViewModel(persistence: store, at: now)
+        let first = drink(now)
+        XCTAssertTrue(model.addDrink(first, at: now))
+        XCTAssertNil(model.liveSession)
+        try store.update { $0.profile = UserProfile(bacSettings: BACSettings(kilograms: 75, distribution: .male)) }
+        model.reload(at: now)
+        let initial = try XCTUnwrap(model.liveSession)
+        var second = drink(now)
+        XCTAssertTrue(model.addDrink(second, at: now))
+        let added = try XCTUnwrap(model.liveSession)
+        XCTAssertEqual(added.id, initial.id)
+        XCTAssertGreaterThan(added.reading.soberTime, initial.reading.soberTime)
+        second.amountOz *= 2
+        XCTAssertTrue(model.updateDrink(second, at: now))
+        XCTAssertGreaterThan(try XCTUnwrap(model.liveSession).reading.percent, added.reading.percent)
+        model.deleteDrink(id: second.id, at: now)
+        XCTAssertEqual(model.liveSession, initial)
+        model.endSession(at: now)
+        XCTAssertNil(model.liveSession)
+        XCTAssertEqual(model.sessions.map(\.id), [initial.id])
+        XCTAssertTrue(model.addDrink(drink(now, abv: 0), at: now))
+        XCTAssertNil(model.liveSession)
+        XCTAssertTrue(model.addDrink(drink(now), at: now))
+        XCTAssertNotNil(model.liveSession)
+        model.clearAllDrinks(at: now)
+        XCTAssertNil(model.liveSession)
+        XCTAssertEqual(model.sessions.count, 1)
+    }
+
+    @MainActor func testLiveSessionArchivesExactlyOnceAtZeroAcrossRelaunch() async throws {
+        let (store, defaults, suite) = isolatedStore()
+        defer { defaults.removePersistentDomain(forName: suite) }
+        try store.update { $0.profile = UserProfile(bacSettings: BACSettings(kilograms: 70, distribution: .female)) }
+        let model = SessionViewModel(persistence: store, at: now)
+        XCTAssertTrue(model.addDrink(drink(now), at: now))
+        let initial = try XCTUnwrap(model.liveSession)
+        let end = initial.reading.soberTime
+        let reopened = SessionViewModel(persistence: store, at: end.addingTimeInterval(-1))
+        XCTAssertEqual(reopened.liveSession?.id, initial.id)
+        reopened.refresh(at: end)
+        XCTAssertNil(reopened.liveSession)
+        XCTAssertTrue(reopened.drinks.isEmpty)
+        XCTAssertEqual(reopened.sessions.first?.endTime, end)
+        model.refresh(at: end.addingTimeInterval(60))
+        XCTAssertEqual(model.sessions.map(\.id), [initial.id])
+        XCTAssertTrue(model.addDrink(drink(end), at: end))
+        let next = try XCTUnwrap(model.liveSession)
+        let delayed = SessionViewModel(persistence: store, at: next.reading.soberTime.addingTimeInterval(3600))
+        XCTAssertNil(delayed.liveSession)
+        XCTAssertEqual(delayed.sessions.map(\.id), [next.id, initial.id])
+        XCTAssertEqual(try store.loadData().sessions.first?.endTime, next.reading.soberTime)
+    }
+
+    @MainActor func testDisablingEstimatesLeavesTheLogIntact() async throws {
+        let (store, defaults, suite) = isolatedStore()
+        defer { defaults.removePersistentDomain(forName: suite) }
+        try store.update { $0.profile = UserProfile(bacSettings: BACSettings(kilograms: 70, distribution: .female)) }
+        let model = SessionViewModel(persistence: store, at: now)
+        let entry = drink(now)
+        XCTAssertTrue(model.addDrink(entry, at: now))
+        let end = try XCTUnwrap(model.liveSession).reading.soberTime
+        try store.update { $0.profile?.bacSettings = nil }
+        model.reload(at: now)
+        XCTAssertNil(model.liveSession)
+        model.refresh(at: end)
+        XCTAssertEqual(model.drinks, [entry])
+        XCTAssertTrue(model.sessions.isEmpty)
+    }
+
+    @MainActor func testAddAfterMissedDeadlineAndBackdatedRetry() async throws {
+        let (store, defaults, suite) = isolatedStore()
+        defer { defaults.removePersistentDomain(forName: suite) }
+        try store.update { $0.profile = UserProfile(bacSettings: BACSettings(kilograms: 70, distribution: .male)) }
+        let model = SessionViewModel(persistence: store, at: now)
+        let expired = drink(now.addingTimeInterval(-8 * 3600))
+        XCTAssertTrue(model.addDrink(expired, at: now))
+        XCTAssertTrue(model.addDrink(expired, at: now))
+        XCTAssertNil(model.liveSession)
+        XCTAssertEqual(model.sessions.count, 1)
+        XCTAssertTrue(model.addDrink(drink(now), at: now))
+        let first = try XCTUnwrap(model.liveSession)
+        let later = first.reading.soberTime.addingTimeInterval(1)
+        let next = drink(later)
+        XCTAssertTrue(model.addDrink(next, at: later))
+        XCTAssertEqual(model.drinks, [next])
+        XCTAssertNotEqual(model.liveSession?.id, first.id)
+        XCTAssertEqual(model.sessions.first?.endTime, first.reading.soberTime)
+    }
+
     func testLegacyMigrationRetainsRecordsAndDropsDerivedFields() throws {
         let (store, defaults, suite) = isolatedStore()
         defer { defaults.removePersistentDomain(forName: suite) }

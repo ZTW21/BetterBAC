@@ -1,12 +1,22 @@
 # Pourtime
 
-An iOS drink journal with timestamped entries, live average drinking pace, and past-hour intake. It describes consumption history and does not estimate BAC, impairment, or sober time.
+An iOS drink journal with timestamped entries, live average drinking pace, past-hour intake and optional BAC estimates.
 
 - Average pace: US standard drinks / elapsed hours since the first entry, using a disclosed five-minute minimum.
 - Past-hour intake: entries in (now − 60 minutes, now]. One US standard drink = 14 g alcohol.
 - Active entries support consumption-time editing, deletion, custom volume/ABV, and 0% ABV.
-- End & Save archives a session. A next chronological entry after an eight-hour gap starts another log; this is organizational only.
+- End & Save archives a session. By default, the next chronological entry after an eight-hour gap starts another log.
 - Optional name/photo, locally stored records, migration of legacy drink history, and the existing Remove Ads entitlement.
+
+## Optional Live Activity
+
+In Profile → Settings, enter a weight in kilograms and choose a Widmark factor to enable estimates. This also applies to the open log. Earlier profile values are never reused. Turning estimates off removes the inputs and keeps the log. The app estimates each drink’s contribution from grams of alcohol divided by body mass in grams and the distribution factor, multiplied by 100. It assumes instant absorption and subtracts 0.015 percentage points per hour down to zero. These estimates cannot establish sobriety or fitness to drive.
+
+Home and the Live Activity share a graph of the last 12 alcoholic drinks and the projection to zero. All drinks contribute to the calculation. Color changes at 0.050% and 0.080% are visual cues only. The widget receives only the session ID, times and estimated values. iOS handles Live Activity authorization. Touch and hold the Dynamic Island to expand it. A tap opens the app.
+
+The app refreshes on edits, every foreground minute, at estimated zero and on resume. iOS schedules background refresh opportunistically. The countdown runs independently, but BAC is a timestamped snapshot and iOS can delay updates or end the activity. At projected zero, stale content hides the estimate until the next refresh archives the session and dismisses the activity. Force-quitting can prevent background execution until relaunch. No push service is used.
+
+## Development
 
 Open BetterBAC.xcodeproj to build the iOS app (deployment target iOS 17.6). The product/bundle identifier remains unchanged for existing users.
 

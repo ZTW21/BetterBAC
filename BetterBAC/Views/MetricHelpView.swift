@@ -17,7 +17,7 @@ struct MetricHelpView: View {
                     Link("NIAAA: What is a standard drink?", destination: URL(string: "https://rethinkingdrinking.niaaa.nih.gov/how-much-too-much/whats-standard-drink")!)
                 }
                 Section("Saving your log") {
-                    Text("Tap End & Save to archive a session. If the next drink follows a gap of eight hours or more, the previous log is saved at its last drink time. This rule organizes logs and has no relationship to sobriety.")
+                    Text("Tap End & Save to archive a session. By default, the next drink after an eight-hour gap starts a new log. With optional BAC estimates enabled, logs containing alcohol are saved at estimated zero instead.")
                 }
                 Section("Personal awareness") {
                     Text("Pace describes your logged consumption over time. It does not estimate BAC, impairment, or when you will be sober. Never use Pourtime to decide whether to drive or operate machinery.")

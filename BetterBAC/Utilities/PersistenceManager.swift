@@ -56,7 +56,8 @@ final class PersistenceManager {
 
     private func validate(_ data: StoredAppData) throws {
         guard data.schemaVersion == 2 else { throw PersistenceError.unsupportedVersion }
-        guard data.drinks.allSatisfy(\.isValid),
+        guard data.profile?.bacSettings?.isValid != false,
+              data.drinks.allSatisfy(\.isValid),
               Set(data.drinks.map(\.id)).count == data.drinks.count,
               data.drinks.isEmpty == (data.activeSessionID == nil),
               Set(data.sessions.map(\.id)).count == data.sessions.count,
