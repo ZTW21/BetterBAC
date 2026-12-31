@@ -81,9 +81,7 @@ struct SettingsView: View {
             if name == (previous ?? "") { name = current ?? "" }
         }
         .onChange(of: sessionViewModel.paceTarget) { previous, current in
-            if targetText == (previous.map { DrinkInputParser.text($0) } ?? "") {
-                targetText = current.map { DrinkInputParser.text($0) } ?? ""
-            }
+            targetText = DrinkInputParser.refreshedPaceTarget(targetText, from: previous, to: current)
         }
         .sheet(isPresented: $showingMetricHelp) { MetricHelpView() }
         .alert("Profile Saved", isPresented: $showingSaveConfirmation) { }

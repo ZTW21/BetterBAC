@@ -82,11 +82,19 @@ final class PersistenceManager {
     }
 
     @discardableResult
-    func update(_ mutation: (inout StoredAppData) throws -> Void) throws -> StoredAppData {
+    func update(deletingDrink: Bool = false, _ mutation: (inout StoredAppData) throws -> Void) throws -> StoredAppData {
         let saved = try checkpoint { data in
-            let before = data.journalValues
+            let active = data.activeSessionID
+            var before = data.journalValues
             try mutation(&data)
             let after = data.journalValues
+            // An empty log disappears locally. Keep its live version so an
+            // offline addition can restore it, even if the header was in flight.
+            if deletingDrink, let active, data.activeSessionID == nil {
+                let key = JournalValue.sessionKey(active)
+                before.removeValue(forKey: key)
+                data.sync?.pending.remove(key)
+            }
             data.sync?.track(from: before, to: after, at: Date())
         }
         onJournalChange?()

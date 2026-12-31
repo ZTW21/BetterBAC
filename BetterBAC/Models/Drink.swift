@@ -46,4 +46,15 @@ enum DrinkInputParser {
     static func text(_ value: Double, locale: Locale = .current) -> String {
         String(value).replacingOccurrences(of: ".", with: locale.decimalSeparator ?? ".")
     }
+
+    static func refreshedPaceTarget(_ draft: String, from previous: Double?, to current: Double?,
+                                    locale: Locale = .current) -> String {
+        // A saved "1" and "1.0" are equivalent. Preserve invalid or unsaved input.
+        if let previous {
+            guard number(draft, locale: locale) == previous else { return draft }
+        } else if !draft.isEmpty {
+            return draft
+        }
+        return current.map { text($0, locale: locale) } ?? ""
+    }
 }

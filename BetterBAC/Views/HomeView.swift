@@ -10,6 +10,7 @@ struct HomeView: View {
     @Environment(\.dynamicTypeSize) private var typeSize
     @State private var showingAddDrink = false
     @State private var showingClearConfirmation = false
+    @State private var sessionToClear: UUID?
     @State private var editingDrink: Drink?
     @State private var deletingDrink: Drink?
     @State private var showingDeleteConfirmation = false
@@ -102,15 +103,19 @@ struct HomeView: View {
             HStack {
                 Text("Drinks Log").font(.headline)
                 Spacer()
-                if !sessionViewModel.drinks.isEmpty {
-                    Button(role: .destructive) { showingClearConfirmation = true } label: {
+                if let sessionID = sessionViewModel.activeSessionID {
+                    Button(role: .destructive) {
+                        sessionToClear = sessionID
+                        showingClearConfirmation = true
+                    } label: {
                         Text("Clear All").frame(minHeight: 44).contentShape(Rectangle())
                     }
                         .font(.subheadline)
                         .disabled(sessionViewModel.storageError != nil)
-                        .confirmationDialog("Clear All Drinks?", isPresented: $showingClearConfirmation, titleVisibility: .visible) {
-                            Button("Clear All", role: .destructive) { sessionViewModel.clearAllDrinks() }
-                        } message: {
+                        .confirmationDialog("Clear All Drinks?", isPresented: $showingClearConfirmation,
+                                            titleVisibility: .visible, presenting: sessionToClear) { originalID in
+                            Button("Clear All", role: .destructive) { sessionViewModel.clearAllDrinks(sessionID: originalID) }
+                        } message: { _ in
                             Text("This discards your active log without saving it to history. Saved sessions remain available.")
                         }
                 }

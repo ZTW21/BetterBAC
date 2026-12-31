@@ -20,6 +20,7 @@ struct AddDrinkView: View {
     }
 
     var body: some View {
+        let conflict = viewModel.editConflict(for: existingDrink)
         NavigationStack {
             Form {
                 Section("Drink Type") {
@@ -61,12 +62,17 @@ struct AddDrinkView: View {
                         Text("Enter an amount greater than zero, an ABV from 0–100%, and a time that is not in the future.")
                             .font(.caption).foregroundStyle(AppTheme.destructive)
                     }
-                    if existingDrink != nil {
+                    if existingDrink != nil && conflict == nil {
                         Button("Delete Drink", role: .destructive) { showingDeleteConfirmation = true }
                     }
                 }
             }
             .readableForm()
+            .safeAreaInset(edge: .top) {
+                if let conflict {
+                    Text(conflict).foregroundStyle(AppTheme.destructive).padding().frame(maxWidth: .infinity).background(.bar)
+                }
+            }
             .scrollDismissesKeyboard(.interactively)
             .navigationTitle(existingDrink == nil ? "Add Drink" : "Edit Drink")
             .navigationBarTitleDisplayMode(.inline)
@@ -74,7 +80,7 @@ struct AddDrinkView: View {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel", systemImage: "xmark") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
                     Button(existingDrink == nil ? "Add Drink" : "Save Changes", systemImage: "checkmark", action: saveDrink)
-                        .disabled(!isValidInput || viewModel.storageError != nil)
+                        .disabled(conflict != nil || !isValidInput || viewModel.storageError != nil)
                 }
             }
             .confirmationDialog("Delete This Drink?", isPresented: $showingDeleteConfirmation, titleVisibility: .visible) {

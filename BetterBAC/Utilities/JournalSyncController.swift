@@ -137,11 +137,14 @@ final class JournalSyncController: ObservableObject {
         try Task.checkCancellation()
         let account = try await cloud.account()
         try Task.checkCancellation()
-        let state = try store.loadData().sync
-        if let previous = state?.account, previous != account {
-            throw SyncFailure.differentAccount
+        // Bind the journal before the first pull, even if that request fails.
+        let data = try store.checkpoint { current in
+            if let previous = current.sync?.account, previous != account {
+                throw SyncFailure.differentAccount
+            }
+            current.sync?.account = account
         }
-        return (account, state?.token)
+        return (account, data.sync?.token)
     }
 
     private func synchronize() async {
@@ -156,7 +159,6 @@ final class JournalSyncController: ObservableObject {
             let changes = try await cloud.changes(for: account, since: token)
             try Task.checkCancellation()
             var data = try store.checkpoint { current in
-                current.sync?.account = account
                 try current.merge(changes.records, token: changes.token, at: Date())
             }
             if !changes.records.isEmpty { journalChanged += 1 }
