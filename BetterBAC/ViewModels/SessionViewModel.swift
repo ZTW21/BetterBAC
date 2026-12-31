@@ -6,16 +6,21 @@ final class SessionViewModel: ObservableObject {
     @Published private(set) var drinks: [Drink] = []
     @Published private(set) var sessions: [DrinkingSession] = []
     @Published private(set) var metrics = SessionMetrics()
+    @Published private(set) var paceTarget: Double?
     @Published private(set) var evaluationTime: Date
     @Published private(set) var storageError: String?
     @Published private(set) var hydrationNudgeDismissedAtCount = 0
 
     private let persistence: PersistenceManager
+    private let onActivityChange: @MainActor (SessionActivity?) -> Void
     private var activeSessionID: UUID?
     static let idleGap: TimeInterval = 8 * 3600
 
-    init(persistence: PersistenceManager = .shared, at time: Date = Date()) {
+    init(persistence: PersistenceManager = .shared, at time: Date = Date(),
+         onActivityChange: @escaping @MainActor (SessionActivity?) -> Void = { _ in }) {
         self.persistence = persistence
+        self.onActivityChange = onActivityChange
+        paceTarget = persistence.paceTarget
         evaluationTime = time
         reload(at: time)
     }
@@ -34,9 +39,20 @@ final class SessionViewModel: ObservableObject {
         catch { storageError = "Unable to load your saved log. \(error.localizedDescription)" }
     }
 
-    func refresh(at time: Date = Date()) {
+    func refresh(at time: Date = Date(), addedDrink: Bool = false) {
         evaluationTime = time
         metrics = SessionMetricsCalculator.metrics(drinks: drinks, at: time)
+        guard storageError == nil else { return }
+        onActivityChange(SessionActivity(sessionID: activeSessionID, metrics: metrics, paceTarget: paceTarget,
+                                         at: time, addedDrink: addedDrink))
+    }
+
+    func setPaceTarget(_ target: Double?, at time: Date = Date()) {
+        guard storageError == nil else { return }
+        if let target, !target.isFinite || target < 0 { return }
+        persistence.paceTarget = target
+        paceTarget = target
+        refresh(at: time)
     }
 
     func dismissHydrationNudge() { hydrationNudgeDismissedAtCount = drinks.count }
@@ -97,7 +113,15 @@ final class SessionViewModel: ObservableObject {
     private func mutate(at time: Date, _ mutation: (inout StoredAppData) throws -> Void) -> Bool {
         do {
             let oldCount = drinks.count
-            apply(try persistence.update(mutation), at: time)
+            var addedDrink = false
+            let saved = try persistence.update { data in
+                let sessionID = data.activeSessionID
+                let count = data.drinks.count
+                try mutation(&data)
+                // The first drink after an idle gap replaces the previous log.
+                addedDrink = data.drinks.count > count || (data.activeSessionID != sessionID && !data.drinks.isEmpty)
+            }
+            apply(saved, at: time, addedDrink: addedDrink)
             if drinks.count < oldCount { hydrationNudgeDismissedAtCount = min(hydrationNudgeDismissedAtCount, drinks.count) }
             return true
         } catch {
@@ -106,12 +130,12 @@ final class SessionViewModel: ObservableObject {
         }
     }
 
-    private func apply(_ data: StoredAppData, at time: Date) {
+    private func apply(_ data: StoredAppData, at time: Date, addedDrink: Bool = false) {
         if activeSessionID != data.activeSessionID { hydrationNudgeDismissedAtCount = 0 }
         activeSessionID = data.activeSessionID
         drinks = data.drinks
         sessions = data.sessions.sorted { $0.startTime > $1.startTime }
         storageError = nil
-        refresh(at: time)
+        refresh(at: time, addedDrink: addedDrink)
     }
 }

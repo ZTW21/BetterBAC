@@ -7,12 +7,52 @@ final class PersistenceManager {
 
     init(defaults: UserDefaults = .standard) { self.defaults = defaults }
 
-    func loadData() throws -> StoredAppData {
-        if let data = defaults.data(forKey: Self.storageKey) {
-            let decoded = try JSONDecoder().decode(StoredAppData.self, from: data)
-            try validate(decoded)
-            return decoded
+    var paceTarget: Double? {
+        get { defaults.object(forKey: "paceTarget") as? Double }
+        set { defaults.set(newValue, forKey: "paceTarget") }
+    }
+
+    enum ActivityStatus: String {
+        case presented, dismissed, expired, authorizationDisabled
+    }
+
+    private static let activityKey = "sessionLiveActivity"
+
+    private func activityStatus(for sessionID: UUID) -> ActivityStatus? {
+        guard let value = defaults.dictionary(forKey: Self.activityKey)?[sessionID.uuidString] as? String else {
+            return nil
         }
+        return ActivityStatus(rawValue: value)
+    }
+
+    func recordActivity(_ status: ActivityStatus, for sessionID: UUID) {
+        let previous = activityStatus(for: sessionID)
+        guard previous != status else { return }
+        // Late ActivityKit callbacks must preserve the first termination reason.
+        if let previous, previous != .presented && status != .presented { return }
+        if status == .authorizationDisabled && previous == nil { return }
+        // Only the current session needs a record.
+        defaults.set([sessionID.uuidString: status.rawValue], forKey: Self.activityKey)
+    }
+
+    func canStartActivity(for session: SessionActivity) -> Bool {
+        switch activityStatus(for: session.sessionID) {
+        case nil, .expired: return session.addedDrink
+        case .authorizationDisabled: return true
+        // A swipe while the app was suspended can leave no activity or callback.
+        case .presented, .dismissed: return false
+        }
+    }
+
+    func loadExistingData() throws -> StoredAppData? {
+        guard let data = defaults.data(forKey: Self.storageKey) else { return nil }
+        let decoded = try JSONDecoder().decode(StoredAppData.self, from: data)
+        try validate(decoded)
+        return decoded
+    }
+
+    func loadData() throws -> StoredAppData {
+        if let data = try loadExistingData() { return data }
         // Decode every legacy key before writing anything. On failure, all
         // original bytes remain intact and the UI blocks destructive mutations.
         var migrated = StoredAppData()

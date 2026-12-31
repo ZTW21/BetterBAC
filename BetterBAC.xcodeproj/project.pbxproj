@@ -7,6 +7,12 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		A50000000000000000000001 /* SessionActivity.swift in Sources */ = {isa = PBXBuildFile; fileRef = A50000000000000000000011 /* SessionActivity.swift */; };
+		A50000000000000000000002 /* SessionActivityManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = A50000000000000000000012 /* SessionActivityManager.swift */; };
+		A50000000000000000000003 /* SessionLiveActivity.swift in Sources */ = {isa = PBXBuildFile; fileRef = A50000000000000000000013 /* SessionLiveActivity.swift */; };
+		A50000000000000000000004 /* SessionActivity.swift in Sources */ = {isa = PBXBuildFile; fileRef = A50000000000000000000011 /* SessionActivity.swift */; };
+		A50000000000000000000005 /* SessionMetrics.swift in Sources */ = {isa = PBXBuildFile; fileRef = D81D5C883E78DBB9990AA7ED /* SessionMetrics.swift */; };
+		A50000000000000000000006 /* SessionLiveActivity.appex in Embed App Extensions */ = {isa = PBXBuildFile; fileRef = A50000000000000000000015 /* SessionLiveActivity.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		1450012B2EB7CF1D00D32834 /* Drink.swift in Sources */ = {isa = PBXBuildFile; fileRef = 145001262EB7CF1D00D32834 /* Drink.swift */; };
 		1450012D2EB7CF1D00D32834 /* DrinkType.swift in Sources */ = {isa = PBXBuildFile; fileRef = 145001272EB7CF1D00D32834 /* DrinkType.swift */; };
 		1450012E2EB7CF1D00D32834 /* UserProfile.swift in Sources */ = {isa = PBXBuildFile; fileRef = 145001282EB7CF1D00D32834 /* UserProfile.swift */; };
@@ -64,7 +70,36 @@
 		7C377F5D1B907034F5E4874F /* QALayoutHost.swift in Sources */ = {isa = PBXBuildFile; fileRef = F6C9D9C96CA56CAC5FF6F7A8 /* QALayoutHost.swift */; };
 /* End PBXBuildFile section */
 
+/* Begin PBXContainerItemProxy section */
+		A50000000000000000000020 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 14DB30A02C0FD1890050A6A9 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = A50000000000000000000021;
+			remoteInfo = SessionLiveActivity;
+		};
+/* End PBXContainerItemProxy section */
+
+/* Begin PBXCopyFilesBuildPhase section */
+		A50000000000000000000022 /* Embed App Extensions */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "";
+			dstSubfolderSpec = 13;
+			files = (
+				A50000000000000000000006 /* SessionLiveActivity.appex in Embed App Extensions */,
+			);
+			name = "Embed App Extensions";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXCopyFilesBuildPhase section */
+
 /* Begin PBXFileReference section */
+		A50000000000000000000011 /* SessionActivity.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SessionActivity.swift; sourceTree = "<group>"; };
+		A50000000000000000000012 /* SessionActivityManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SessionActivityManager.swift; sourceTree = "<group>"; };
+		A50000000000000000000013 /* SessionLiveActivity.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SessionLiveActivity.swift; sourceTree = "<group>"; };
+		A50000000000000000000014 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+		A50000000000000000000015 /* SessionLiveActivity.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = SessionLiveActivity.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		145001262EB7CF1D00D32834 /* Drink.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Drink.swift; sourceTree = "<group>"; };
 		145001272EB7CF1D00D32834 /* DrinkType.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DrinkType.swift; sourceTree = "<group>"; };
 		145001282EB7CF1D00D32834 /* UserProfile.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UserProfile.swift; sourceTree = "<group>"; };
@@ -124,6 +159,13 @@
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
+		A50000000000000000000029 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 		14DB30A52C0FD1890050A6A9 /* Frameworks */ = {
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
@@ -136,10 +178,20 @@
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
+		A50000000000000000000023 /* SessionLiveActivity */ = {
+			isa = PBXGroup;
+			children = (
+				A50000000000000000000013 /* SessionLiveActivity.swift */,
+				A50000000000000000000014 /* Info.plist */,
+			);
+			path = SessionLiveActivity;
+			sourceTree = "<group>";
+		};
 		145001242EB7CF1000D32834 /* Managers */ = {
 			isa = PBXGroup;
 			children = (
 				9AE8E8505F525C79597499B9 /* AdConsentManager.swift */,
+				A50000000000000000000012 /* SessionActivityManager.swift */,
 				145001702EBD977700D32834 /* PurchaseManager.swift */,
 				145001692EBC4B9400D32834 /* AdManager.swift */,
 			);
@@ -153,6 +205,7 @@
 				3E2FFEE8583D9AEEDB63621A /* StoredAppData.swift */,
 				9DA071E078C949D5C7D03249 /* PacePoint.swift */,
 				D81D5C883E78DBB9990AA7ED /* SessionMetrics.swift */,
+				A50000000000000000000011 /* SessionActivity.swift */,
 				145001262EB7CF1D00D32834 /* Drink.swift */,
 				145001482EB8461700D32834 /* DrinkingSession.swift */,
 				145001272EB7CF1D00D32834 /* DrinkType.swift */,
@@ -225,6 +278,7 @@
 			children = (
 				1450016F2EBD96A500D32834 /* BetterBAC.storekit */,
 				14DB30AA2C0FD1890050A6A9 /* BetterBAC */,
+				A50000000000000000000023 /* SessionLiveActivity */,
 				14DB30A92C0FD1890050A6A9 /* Products */,
 				145001762EC13FFA00D32834 /* BACApp2.icon */,
 				1450017A2EC364B800D32834 /* BACApp3.icon */,
@@ -236,6 +290,7 @@
 			isa = PBXGroup;
 			children = (
 				14DB30A82C0FD1890050A6A9 /* BetterBAC.app */,
+				A50000000000000000000015 /* SessionLiveActivity.appex */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -280,15 +335,33 @@
 				14DB30A42C0FD1890050A6A9 /* Sources */,
 				14DB30A52C0FD1890050A6A9 /* Frameworks */,
 				14DB30A62C0FD1890050A6A9 /* Resources */,
+				A50000000000000000000022 /* Embed App Extensions */,
 			);
 			buildRules = (
 			);
 			dependencies = (
+				A50000000000000000000024 /* PBXTargetDependency */,
 			);
 			name = BetterBAC;
 			productName = BetterBAC;
 			productReference = 14DB30A82C0FD1890050A6A9 /* BetterBAC.app */;
 			productType = "com.apple.product-type.application";
+		};
+		A50000000000000000000021 /* SessionLiveActivity */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = A50000000000000000000026 /* Build configuration list for PBXNativeTarget "SessionLiveActivity" */;
+			buildPhases = (
+				A50000000000000000000025 /* Sources */,
+				A50000000000000000000029 /* Frameworks */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = SessionLiveActivity;
+			productName = SessionLiveActivity;
+			productReference = A50000000000000000000015 /* SessionLiveActivity.appex */;
+			productType = "com.apple.product-type.app-extension";
 		};
 /* End PBXNativeTarget section */
 
@@ -323,6 +396,7 @@
 			projectRoot = "";
 			targets = (
 				14DB30A72C0FD1890050A6A9 /* BetterBAC */,
+				A50000000000000000000021 /* SessionLiveActivity */,
 			);
 		};
 /* End PBXProject section */
@@ -365,6 +439,8 @@
 				9D54BCB7805E11930200E530 /* StoredAppData.swift in Sources */,
 				C6AE785F062D2EEF627A7A0D /* PacePoint.swift in Sources */,
 				63BAED642E631E4E15BDC1CB /* SessionMetrics.swift in Sources */,
+				A50000000000000000000001 /* SessionActivity.swift in Sources */,
+				A50000000000000000000002 /* SessionActivityManager.swift in Sources */,
 				145001332EB7CF2E00D32834 /* SessionMetricsCalculator.swift in Sources */,
 				145001342EB7CF2E00D32834 /* PersistenceManager.swift in Sources */,
 				145001502EB8467C00D32834 /* SessionDetailView.swift in Sources */,
@@ -398,7 +474,25 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		A50000000000000000000025 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				A50000000000000000000003 /* SessionLiveActivity.swift in Sources */,
+				A50000000000000000000004 /* SessionActivity.swift in Sources */,
+				A50000000000000000000005 /* SessionMetrics.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXSourcesBuildPhase section */
+
+/* Begin PBXTargetDependency section */
+		A50000000000000000000024 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = A50000000000000000000021 /* SessionLiveActivity */;
+			targetProxy = A50000000000000000000020 /* PBXContainerItemProxy */;
+		};
+/* End PBXTargetDependency section */
 
 /* Begin XCBuildConfiguration section */
 		14DB30B42C0FD18A0050A6A9 /* Debug */ = {
@@ -596,6 +690,58 @@
 			};
 			name = Release;
 		};
+		A50000000000000000000027 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 13;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = SessionLiveActivity/Info.plist;
+				INFOPLIST_KEY_CFBundleDisplayName = "Pour Time";
+				IPHONEOS_DEPLOYMENT_TARGET = 17.6;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				MARKETING_VERSION = 3.1;
+				PRODUCT_BUNDLE_IDENTIFIER = com.ZackWilson.BetterBAC.SessionLiveActivity;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SKIP_INSTALL = YES;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SUPPORTS_MACCATALYST = NO;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = 1;
+			};
+			name = Debug;
+		};
+		A50000000000000000000028 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 13;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = SessionLiveActivity/Info.plist;
+				INFOPLIST_KEY_CFBundleDisplayName = "Pour Time";
+				IPHONEOS_DEPLOYMENT_TARGET = 17.6;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				MARKETING_VERSION = 3.1;
+				PRODUCT_BUNDLE_IDENTIFIER = com.ZackWilson.BetterBAC.SessionLiveActivity;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SKIP_INSTALL = YES;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SUPPORTS_MACCATALYST = NO;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = 1;
+			};
+			name = Release;
+		};
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
@@ -613,6 +759,15 @@
 			buildConfigurations = (
 				14DB30B72C0FD18A0050A6A9 /* Debug */,
 				14DB30B82C0FD18A0050A6A9 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		A50000000000000000000026 /* Build configuration list for PBXNativeTarget "SessionLiveActivity" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				A50000000000000000000027 /* Debug */,
+				A50000000000000000000028 /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;
