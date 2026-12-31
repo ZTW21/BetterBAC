@@ -13,13 +13,16 @@ struct Drink: Identifiable, Codable, Hashable {
     var type: DrinkType
     var amountOz: Double
     var abvPercent: Double
+    var barcode: DrinkBarcode?
     
-    init(id: UUID = UUID(), timestamp: Date = Date(), type: DrinkType, amountOz: Double, abvPercent: Double) {
+    init(id: UUID = UUID(), timestamp: Date = Date(), type: DrinkType, amountOz: Double, abvPercent: Double,
+         barcode: DrinkBarcode? = nil) {
         self.id = id
         self.timestamp = timestamp
         self.type = type
         self.amountOz = amountOz
         self.abvPercent = abvPercent
+        self.barcode = barcode
     }
     
     // Calculate alcohol in grams
@@ -33,6 +36,27 @@ struct Drink: Identifiable, Codable, Hashable {
         timestamp.timeIntervalSinceReferenceDate.isFinite &&
         amountOz.isFinite && amountOz > 0 &&
         abvPercent.isFinite && (0...100).contains(abvPercent) && alcoholGrams.isFinite
+    }
+}
+
+struct DrinkBarcode: RawRepresentable, Codable, Hashable {
+    let rawValue: String
+
+    init?(rawValue: String) {
+        let digits = rawValue.utf8
+        guard [8, 12, 13].contains(digits.count),
+              digits.allSatisfy({ (48...57).contains($0) }),
+              digits.contains(where: { $0 != 48 }) else { return nil }
+
+        // The check digit has weight 1, then weights alternate from right to left.
+        var sum = 0
+        for (index, digit) in digits.reversed().enumerated() {
+            sum += Int(digit - 48) * (index.isMultiple(of: 2) ? 1 : 3)
+        }
+        guard sum.isMultiple(of: 10) else { return nil }
+
+        // VisionKit reads UPC-A as EAN-13 with a leading zero.
+        self.rawValue = digits.count == 12 ? "0" + rawValue : rawValue
     }
 }
 

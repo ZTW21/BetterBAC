@@ -22,6 +22,7 @@
 		145001392EB7CF3D00D32834 /* SessionViewModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 145001352EB7CF3D00D32834 /* SessionViewModel.swift */; };
 		145001412EB7CF5300D32834 /* ProfileView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1450013F2EB7CF5300D32834 /* ProfileView.swift */; };
 		145001422EB7CF5300D32834 /* AddDrinkView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1450013B2EB7CF5300D32834 /* AddDrinkView.swift */; };
+		A60000000000000000000001 /* DrinkBarcodeScanner.swift in Sources */ = {isa = PBXBuildFile; fileRef = A60000000000000000000002 /* DrinkBarcodeScanner.swift */; };
 		145001432EB7CF5300D32834 /* MainTabView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1450013E2EB7CF5300D32834 /* MainTabView.swift */; };
 		145001442EB7CF5300D32834 /* SessionGraphView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1450013C2EB7CF5300D32834 /* SessionGraphView.swift */; };
 		145001452EB7CF5300D32834 /* HomeView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1450013D2EB7CF5300D32834 /* HomeView.swift */; };
@@ -108,6 +109,7 @@
 		145001352EB7CF3D00D32834 /* SessionViewModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SessionViewModel.swift; sourceTree = "<group>"; };
 		145001362EB7CF3D00D32834 /* ProfileViewModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProfileViewModel.swift; sourceTree = "<group>"; };
 		1450013B2EB7CF5300D32834 /* AddDrinkView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AddDrinkView.swift; sourceTree = "<group>"; };
+		A60000000000000000000002 /* DrinkBarcodeScanner.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DrinkBarcodeScanner.swift; sourceTree = "<group>"; };
 		1450013C2EB7CF5300D32834 /* SessionGraphView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SessionGraphView.swift; sourceTree = "<group>"; };
 		1450013D2EB7CF5300D32834 /* HomeView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HomeView.swift; sourceTree = "<group>"; };
 		1450013E2EB7CF5300D32834 /* MainTabView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MainTabView.swift; sourceTree = "<group>"; };
@@ -254,6 +256,7 @@
 				2D16FB81E705B93C82F1018D /* MetricHelpView.swift */,
 				1450013A2EB7CF5300D32834 /* Components */,
 				1450013B2EB7CF5300D32834 /* AddDrinkView.swift */,
+				A60000000000000000000002 /* DrinkBarcodeScanner.swift */,
 				1450013C2EB7CF5300D32834 /* SessionGraphView.swift */,
 				1450013D2EB7CF5300D32834 /* HomeView.swift */,
 				1450014C2EB8466800D32834 /* MiniGraphPreview.swift */,
@@ -456,6 +459,7 @@
 				145001492EB8461700D32834 /* DrinkingSession.swift in Sources */,
 				145001712EBD977700D32834 /* PurchaseManager.swift in Sources */,
 				145001422EB7CF5300D32834 /* AddDrinkView.swift in Sources */,
+				A60000000000000000000001 /* DrinkBarcodeScanner.swift in Sources */,
 				1450014D2EB8466800D32834 /* MiniGraphPreview.swift in Sources */,
 				145001432EB7CF5300D32834 /* MainTabView.swift in Sources */,
 				145001682EBC4B7F00D32834 /* BannerAdView.swift in Sources */,
