@@ -4,3 +4,4 @@ Added a local Live Activity and optional pace target so open Pour Time sessions 
 Added on-device barcode scanning to Pour Time so repeat scans log the latest matching serving from local drink history without guessing quantities or sending codes to a product service.
 Pour Time uses account-bound private CloudKit sync with per-record revisions, derived session views and verified zone removal so offline edits survive migration and recovery without silently restoring a removed journal.
 TestFlight builds move to Xcode Cloud, with no signing secrets in GitHub.
+Set ITSAppUsesNonExemptEncryption to false in Pour Time’s shared app plist so Xcode Cloud builds include the export compliance answer for TestFlight.
