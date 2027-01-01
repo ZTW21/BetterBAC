@@ -169,6 +169,29 @@ final class ClearSipCoreTests: XCTestCase {
         XCTAssertEqual(input.abvText, DrinkInputParser.text(DrinkType.liquor.defaultABV))
     }
 
+    #if DEBUG
+    func testQAUnitPreferenceUsesFixtureDefaults() throws {
+        let key = DrinkVolumeUnit.preferenceKey
+        let suite = "com.pourtime.AdaptiveLayoutQA"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        let originalFixtureValue = defaults.persistentDomain(forName: suite)?[key]
+        defer { defaults.set(originalFixtureValue, forKey: key) }
+
+        let normal = PersistenceManager.qaStore(fixture: nil)
+        XCTAssertTrue(normal === PersistenceManager.shared)
+        XCTAssertTrue(normal.defaults === UserDefaults.standard)
+        let normalValue = normal.defaults.string(forKey: key)
+        let fixture = PersistenceManager.qaStore(fixture: "populated")
+
+        for unit in [DrinkVolumeUnit.imperial, .metric] {
+            defaults.set(unit.rawValue, forKey: key)
+            XCTAssertEqual(fixture.defaults.string(forKey: key), unit.rawValue)
+            XCTAssertEqual(PersistenceManager.qaStore(fixture: "empty").defaults.string(forKey: key), unit.rawValue)
+            XCTAssertEqual(normal.defaults.string(forKey: key), normalValue)
+        }
+    }
+    #endif
+
     @MainActor func testNewBarcodeRequiresDetailsThenRescanLogsOneServingAfterRelaunch() async throws {
         let (store, defaults, suite) = isolatedStore()
         defer { defaults.removePersistentDomain(forName: suite) }

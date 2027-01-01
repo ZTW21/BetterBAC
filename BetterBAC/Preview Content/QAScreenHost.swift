@@ -3,14 +3,18 @@ import SwiftUI
 
 struct QAScreenHost: View {
     let route: String
+    private let defaults: UserDefaults
     @StateObject private var data: QADataStore
-    @AppStorage(DrinkVolumeUnit.preferenceKey) private var volumeUnit = DrinkVolumeUnit.imperial
+    @AppStorage private var volumeUnit: DrinkVolumeUnit
     @State private var showingSheet = true
     @State private var acceptedWelcome = false
 
     init(route: String, fixture: String? = QAScreenHost.argument("--qa-fixture")) {
+        let persistence = PersistenceManager.qaStore(fixture: fixture)
         self.route = route
-        _data = StateObject(wrappedValue: QADataStore(fixture: fixture))
+        defaults = persistence.defaults
+        _data = StateObject(wrappedValue: QADataStore(fixture: fixture, persistence: persistence))
+        _volumeUnit = AppStorage(wrappedValue: .imperial, DrinkVolumeUnit.preferenceKey, store: persistence.defaults)
     }
 
     static var requestedRoute: String? {
@@ -51,6 +55,7 @@ struct QAScreenHost: View {
             }
             .tint(AppTheme.accent)
         }
+        .defaultAppStorage(defaults)
         .preferredColorScheme(Self.argument("--qa-appearance") == "dark" ? .dark : nil)
     }
 
