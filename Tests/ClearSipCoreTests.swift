@@ -131,6 +131,23 @@ final class ClearSipCoreTests: XCTestCase {
         XCTAssertGreaterThan(tinyAmount, 0)
     }
 
+    func testDrinkLogShowsSmallPositiveVolumes() {
+        let imperial = DrinkVolumeUnit.imperial
+        let metric = DrinkVolumeUnit.metric
+        let locale = Locale(identifier: "en_US")
+        let oneMilliliter = metric.ounces(fromAmount: 1)
+        XCTAssertTrue(drink(now, amount: oneMilliliter).isValid)
+        XCTAssertEqual(metric.logText(forOunces: oneMilliliter, locale: locale), "1.0 mL")
+        XCTAssertEqual(imperial.logText(forOunces: oneMilliliter, locale: locale), "<0.1 US fl oz")
+        XCTAssertEqual(imperial.logText(forOunces: 0.00001, locale: locale), "<0.1 US fl oz")
+        XCTAssertEqual(metric.logText(forOunces: 0.00001, locale: locale), "<0.1 mL")
+        XCTAssertEqual(imperial.logText(forOunces: 0.1, locale: locale), "0.1 US fl oz")
+        XCTAssertEqual(imperial.logText(forOunces: 12.34, locale: locale), "12.3 US fl oz")
+        XCTAssertEqual(metric.logText(forOunces: 12, locale: locale), "354.9 mL")
+        XCTAssertEqual(imperial.logText(forOunces: 0, locale: locale), "0.0 US fl oz")
+        XCTAssertEqual(imperial.logText(forOunces: oneMilliliter, locale: Locale(identifier: "fr_FR")), "<0,1 US fl oz")
+    }
+
     func testMetricFormPreservesExactStoredVolumeUntilEdited() throws {
         let original = drink(now, amount: 12.3456789012345)
         var input = DrinkServingInput(amountOz: original.amountOz, abvPercent: original.abvPercent, unit: .metric)

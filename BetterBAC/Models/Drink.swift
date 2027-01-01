@@ -76,6 +76,14 @@ enum DrinkVolumeUnit: String {
         self == .metric ? amount / Self.millilitersPerOunce : amount
     }
 
+    func logText(forOunces ounces: Double, locale: Locale = .current) -> String {
+        let amount = self.amount(fromOunces: ounces)
+        if amount > 0 && amount < 0.1 {
+            return "<\(String(format: "%.1f", locale: locale, 0.1)) \(symbol)"
+        }
+        return "\(String(format: "%.1f", locale: locale, amount)) \(symbol)"
+    }
+
     func inputText(forOunces ounces: Double, locale: Locale = .current) -> String {
         let amount = self.amount(fromOunces: ounces)
         if self == .metric {

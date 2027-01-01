@@ -45,6 +45,6 @@ struct DrinkRowView: View {
         }
     }
     private var amountValue: Double { volumeUnit.amount(fromOunces: drink.amountOz) }
-    private var amount: some View { Text("\(amountValue, specifier: "%.1f") \(volumeUnit.symbol)").font(.subheadline).foregroundStyle(.secondary) }
+    private var amount: some View { Text(volumeUnit.logText(forOunces: drink.amountOz)).font(.subheadline).foregroundStyle(.secondary) }
     private var abv: some View { Text("\(drink.abvPercent, specifier: "%.1f")% ABV").font(.caption).foregroundStyle(.secondary) }
 }
