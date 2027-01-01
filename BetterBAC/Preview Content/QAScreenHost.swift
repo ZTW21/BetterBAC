@@ -3,13 +3,18 @@ import SwiftUI
 
 struct QAScreenHost: View {
     let route: String
+    private let defaults: UserDefaults
     @StateObject private var data: QADataStore
+    @AppStorage private var volumeUnit: DrinkVolumeUnit
     @State private var showingSheet = true
     @State private var acceptedWelcome = false
 
     init(route: String, fixture: String? = QAScreenHost.argument("--qa-fixture")) {
+        let persistence = PersistenceManager.qaStore(fixture: fixture)
         self.route = route
-        _data = StateObject(wrappedValue: QADataStore(fixture: fixture))
+        defaults = persistence.defaults
+        _data = StateObject(wrappedValue: QADataStore(fixture: fixture, persistence: persistence))
+        _volumeUnit = AppStorage(wrappedValue: .imperial, DrinkVolumeUnit.preferenceKey, store: persistence.defaults)
     }
 
     static var requestedRoute: String? {
@@ -42,14 +47,15 @@ struct QAScreenHost: View {
                 } else {
                     MainTabView(initialTab: route == "profile" ? 1 : 0, profileViewModel: data.profile, sessionViewModel: data.session)
                         .sheet(isPresented: sheetPresentation) {
-                            if route == "add" { AddDrinkView(viewModel: data.session) }
-                            else if route == "edit", let drink = data.session.drinks.first { AddDrinkView(viewModel: data.session, drink: drink) }
+                            if route == "add" { AddDrinkView(viewModel: data.session, unit: volumeUnit) }
+                            else if route == "edit", let drink = data.session.drinks.first { AddDrinkView(viewModel: data.session, unit: volumeUnit, drink: drink) }
                             else { MetricHelpView() }
                         }
                 }
             }
             .tint(AppTheme.accent)
         }
+        .defaultAppStorage(defaults)
         .preferredColorScheme(Self.argument("--qa-appearance") == "dark" ? .dark : nil)
     }
 

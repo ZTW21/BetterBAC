@@ -7,17 +7,13 @@ final class QADataStore: ObservableObject {
     let session: SessionViewModel
     let profile: ProfileViewModel
 
-    init(fixture: String?) {
-        let persistence: PersistenceManager
+    init(fixture: String?, persistence: PersistenceManager) {
         let now = Date()
-        if let fixture, let defaults = UserDefaults(suiteName: "com.pourtime.AdaptiveLayoutQA") {
-            persistence = PersistenceManager(defaults: defaults)
+        if let fixture {
             do {
                 let data = try JSONEncoder().encode(MockData.fixture(fixture, at: now))
-                defaults.set(data, forKey: PersistenceManager.storageKey)
+                persistence.defaults.set(data, forKey: PersistenceManager.storageKey)
             } catch { assertionFailure("Unable to create QA fixture: \(error)") }
-        } else {
-            persistence = .shared
         }
         session = SessionViewModel(persistence: persistence, at: now)
         profile = ProfileViewModel(persistence: persistence)

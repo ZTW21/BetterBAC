@@ -28,9 +28,8 @@ struct Drink: Identifiable, Codable, Hashable {
     // Calculate alcohol in grams
     // Formula: (amount_oz * 29.5735 ml/oz * ABV% * 0.789 g/ml)
     var alcoholGrams: Double {
-        let mlPerOz = 29.5735
         let alcoholDensity = 0.789 // g/ml
-        return amountOz * mlPerOz * (abvPercent / 100.0) * alcoholDensity
+        return DrinkVolumeUnit.metric.amount(fromOunces: amountOz) * (abvPercent / 100.0) * alcoholDensity
     }
     var isValid: Bool {
         timestamp.timeIntervalSinceReferenceDate.isFinite &&
@@ -60,9 +59,71 @@ struct DrinkBarcode: RawRepresentable, Codable, Hashable {
     }
 }
 
+enum DrinkVolumeUnit: String {
+    case imperial, metric
+
+    static let preferenceKey = "drinkVolumeUnit"
+    private static let millilitersPerOunce = 29.5735
+
+    var symbol: String { self == .metric ? "mL" : "US fl oz" }
+    var name: String { self == .metric ? "milliliters" : "US fluid ounces" }
+
+    func amount(fromOunces ounces: Double) -> Double {
+        self == .metric ? ounces * Self.millilitersPerOunce : ounces
+    }
+
+    func ounces(fromAmount amount: Double) -> Double {
+        self == .metric ? amount / Self.millilitersPerOunce : amount
+    }
+
+    func logText(forOunces ounces: Double, locale: Locale = .current) -> String {
+        let amount = self.amount(fromOunces: ounces)
+        if amount > 0 && amount < 0.1 {
+            return "<\(String(format: "%.1f", locale: locale, 0.1)) \(symbol)"
+        }
+        return "\(String(format: "%.1f", locale: locale, amount)) \(symbol)"
+    }
+
+    func inputText(forOunces ounces: Double, locale: Locale = .current) -> String {
+        let amount = self.amount(fromOunces: ounces)
+        if self == .metric {
+            // Keep converted servings readable without rounding tiny servings to zero.
+            let rounded = (amount * 100).rounded() / 100
+            if rounded.isFinite && rounded > 0 {
+                return DrinkInputParser.text(rounded, locale: locale)
+            }
+        }
+        return DrinkInputParser.text(amount, locale: locale)
+    }
+}
+
 struct DrinkServingInput {
     var amountText: String
     var abvText: String
+    let unit: DrinkVolumeUnit
+    private var referenceAmountOz: Double?
+
+    init(amountText: String, abvText: String, unit: DrinkVolumeUnit = .imperial) {
+        self.amountText = amountText
+        self.abvText = abvText
+        self.unit = unit
+    }
+
+    init(amountOz: Double, abvPercent: Double, unit: DrinkVolumeUnit) {
+        self.init(amountText: unit.inputText(forOunces: amountOz),
+                  abvText: DrinkInputParser.text(abvPercent), unit: unit)
+        referenceAmountOz = amountOz
+    }
+
+    var amountOz: Double? {
+        guard let amount = DrinkInputParser.number(amountText) else { return nil }
+        // Editing another field must preserve the exact stored volume.
+        if let referenceAmountOz,
+           amount == DrinkInputParser.number(unit.inputText(forOunces: referenceAmountOz)) {
+            return referenceAmountOz
+        }
+        return unit.ounces(fromAmount: amount)
+    }
 
     mutating func typeChanged(to type: DrinkType, barcode: DrinkBarcode?) {
         guard barcode == nil else { return }
@@ -70,8 +131,7 @@ struct DrinkServingInput {
     }
 
     mutating func useDefaults(for type: DrinkType) {
-        amountText = DrinkInputParser.text(type.defaultAmount)
-        abvText = DrinkInputParser.text(type.defaultABV)
+        self = DrinkServingInput(amountOz: type.defaultAmount, abvPercent: type.defaultABV, unit: unit)
     }
 }
 

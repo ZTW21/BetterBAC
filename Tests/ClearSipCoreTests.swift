@@ -118,6 +118,97 @@ final class ClearSipCoreTests: XCTestCase {
         XCTAssertEqual(input.abvText, DrinkInputParser.text(DrinkType.liquor.defaultABV))
     }
 
+    func testMetricVolumeConversionAndLocalizedInput() throws {
+        let unit = DrinkVolumeUnit.metric
+        XCTAssertEqual(unit.amount(fromOunces: 12), 354.882, accuracy: 0.000001)
+        XCTAssertEqual(unit.ounces(fromAmount: 355), 355 / 29.5735, accuracy: 0.000001)
+        XCTAssertEqual(DrinkVolumeUnit.imperial.amount(fromOunces: 12), 12)
+        XCTAssertEqual(DrinkVolumeUnit.imperial.ounces(fromAmount: 12), 12)
+
+        let locale = Locale(identifier: "fr_FR")
+        XCTAssertEqual(unit.inputText(forOunces: 12, locale: locale), "354,88")
+        let tinyAmount = try XCTUnwrap(DrinkInputParser.number(unit.inputText(forOunces: 0.00001, locale: locale), locale: locale))
+        XCTAssertGreaterThan(tinyAmount, 0)
+    }
+
+    func testDrinkLogShowsSmallPositiveVolumes() {
+        let imperial = DrinkVolumeUnit.imperial
+        let metric = DrinkVolumeUnit.metric
+        let locale = Locale(identifier: "en_US")
+        let oneMilliliter = metric.ounces(fromAmount: 1)
+        XCTAssertTrue(drink(now, amount: oneMilliliter).isValid)
+        XCTAssertEqual(metric.logText(forOunces: oneMilliliter, locale: locale), "1.0 mL")
+        XCTAssertEqual(imperial.logText(forOunces: oneMilliliter, locale: locale), "<0.1 US fl oz")
+        XCTAssertEqual(imperial.logText(forOunces: 0.00001, locale: locale), "<0.1 US fl oz")
+        XCTAssertEqual(metric.logText(forOunces: 0.00001, locale: locale), "<0.1 mL")
+        XCTAssertEqual(imperial.logText(forOunces: 0.1, locale: locale), "0.1 US fl oz")
+        XCTAssertEqual(imperial.logText(forOunces: 12.34, locale: locale), "12.3 US fl oz")
+        XCTAssertEqual(metric.logText(forOunces: 12, locale: locale), "354.9 mL")
+        XCTAssertEqual(imperial.logText(forOunces: 0, locale: locale), "0.0 US fl oz")
+        XCTAssertEqual(imperial.logText(forOunces: oneMilliliter, locale: Locale(identifier: "fr_FR")), "<0,1 US fl oz")
+    }
+
+    func testMetricFormPreservesExactStoredVolumeUntilEdited() throws {
+        let original = drink(now, amount: 12.3456789012345)
+        var input = DrinkServingInput(amountOz: original.amountOz, abvPercent: original.abvPercent, unit: .metric)
+        XCTAssertEqual(input.amountOz, original.amountOz)
+        input.abvText = DrinkInputParser.text(5)
+        XCTAssertEqual(input.amountOz, original.amountOz)
+
+        input.amountText = DrinkInputParser.text(500)
+        let editedAmount = try XCTUnwrap(input.amountOz)
+        XCTAssertEqual(editedAmount, 500 / 29.5735, accuracy: 0.000001)
+        let edited = drink(now, abv: 5, amount: editedAmount)
+        XCTAssertEqual(edited.alcoholGrams, 500 * 0.05 * 0.789, accuracy: 0.000001)
+        let imperialInput = DrinkServingInput(amountOz: editedAmount, abvPercent: 5, unit: .imperial)
+        XCTAssertEqual(imperialInput.amountOz, editedAmount)
+        input.amountText = "invalid"
+        XCTAssertNil(input.amountOz)
+        input.amountText = "0"
+        XCTAssertFalse(drink(now, amount: try XCTUnwrap(input.amountOz)).isValid)
+    }
+
+    func testMetricFormDefaultsAndBarcodeDetailsUseSelectedUnit() throws {
+        let code = try XCTUnwrap(DrinkBarcode(rawValue: "036000291452"))
+        var input = DrinkServingInput(amountText: "", abvText: "", unit: .metric)
+        input.typeChanged(to: .wine, barcode: code)
+        XCTAssertTrue(input.amountText.isEmpty)
+        input.useDefaults(for: .wine)
+        XCTAssertEqual(input.amountText, DrinkInputParser.text(147.87))
+        XCTAssertEqual(input.amountOz, DrinkType.wine.defaultAmount)
+        input.amountText = DrinkInputParser.text(150)
+        input.typeChanged(to: .other, barcode: code)
+        XCTAssertEqual(input.amountText, DrinkInputParser.text(150))
+        XCTAssertEqual(try XCTUnwrap(input.amountOz), 150 / 29.5735, accuracy: 0.000001)
+        input.typeChanged(to: .liquor, barcode: nil)
+        XCTAssertEqual(input.amountText, DrinkInputParser.text(44.36))
+        XCTAssertEqual(input.amountOz, DrinkType.liquor.defaultAmount)
+        XCTAssertEqual(input.abvText, DrinkInputParser.text(DrinkType.liquor.defaultABV))
+    }
+
+    #if DEBUG
+    func testQAUnitPreferenceUsesFixtureDefaults() throws {
+        let key = DrinkVolumeUnit.preferenceKey
+        let suite = "com.pourtime.AdaptiveLayoutQA"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        let originalFixtureValue = defaults.persistentDomain(forName: suite)?[key]
+        defer { defaults.set(originalFixtureValue, forKey: key) }
+
+        let normal = PersistenceManager.qaStore(fixture: nil)
+        XCTAssertTrue(normal === PersistenceManager.shared)
+        XCTAssertTrue(normal.defaults === UserDefaults.standard)
+        let normalValue = normal.defaults.string(forKey: key)
+        let fixture = PersistenceManager.qaStore(fixture: "populated")
+
+        for unit in [DrinkVolumeUnit.imperial, .metric] {
+            defaults.set(unit.rawValue, forKey: key)
+            XCTAssertEqual(fixture.defaults.string(forKey: key), unit.rawValue)
+            XCTAssertEqual(PersistenceManager.qaStore(fixture: "empty").defaults.string(forKey: key), unit.rawValue)
+            XCTAssertEqual(normal.defaults.string(forKey: key), normalValue)
+        }
+    }
+    #endif
+
     @MainActor func testNewBarcodeRequiresDetailsThenRescanLogsOneServingAfterRelaunch() async throws {
         let (store, defaults, suite) = isolatedStore()
         defer { defaults.removePersistentDomain(forName: suite) }

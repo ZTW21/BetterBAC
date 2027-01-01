@@ -8,6 +8,16 @@ final class PersistenceManager {
 
     init(defaults: UserDefaults = .standard) { self.defaults = defaults }
 
+    #if DEBUG
+    static func qaStore(fixture: String?) -> PersistenceManager {
+        guard fixture != nil else { return .shared }
+        guard let defaults = UserDefaults(suiteName: "com.pourtime.AdaptiveLayoutQA") else {
+            preconditionFailure("Unable to open QA fixture defaults")
+        }
+        return PersistenceManager(defaults: defaults)
+    }
+    #endif
+
     var paceTarget: Double? { defaults.object(forKey: "paceTarget") as? Double }
 
     enum ActivityStatus: String {
