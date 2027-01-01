@@ -4,7 +4,7 @@ import PackageDescription
 // Tests compile the same core files used by the iOS application.
 let package = Package(
     name: "ClearSipCore",
-    platforms: [.macOS(.v13)],
+    platforms: [.macOS(.v13), .iOS("17.6")],
     products: [.library(name: "ClearSipCore", targets: ["ClearSipCore"])],
     targets: [
         .target(name: "ClearSipCore", path: "BetterBAC", exclude: [
