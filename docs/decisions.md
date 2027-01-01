@@ -5,3 +5,4 @@ Added on-device barcode scanning to Pour Time so repeat scans log the latest mat
 Pour Time uses account-bound private CloudKit sync with per-record revisions, derived session views and verified zone removal so offline edits survive migration and recovery without silently restoring a removed journal.
 Added a device-local metric/imperial units toggle in Pour Time Settings so drink entry, common servings and active and saved drink details can use milliliters or US fluid ounces while preserving stored volumes and US standard drink calculations.
 TestFlight builds move to Xcode Cloud, with no signing secrets in GitHub.
+Set ITSAppUsesNonExemptEncryption to false in Pour Time’s shared app plist so Xcode Cloud builds include the export compliance answer for TestFlight.
